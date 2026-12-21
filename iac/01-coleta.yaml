@@ -1,0 +1,145 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Delphi 01 - Coleta. O papel e as duas funcoes que buscam o que foi publicado
+  sobre a empresa: noticias (com fonte reserva) e avaliacoes do Google Maps.
+  Depende da pilha 00.
+
+Parameters:
+
+  Projeto:
+    Type: String
+    Default: delphi
+    AllowedPattern: '[a-z][a-z0-9-]{2,20}'
+
+  Runtime:
+    Type: String
+    Default: python3.15
+    AllowedValues: [python3.12, python3.13, python3.15]
+
+Resources:
+
+  # ------------------------------------------------------------------ papel
+
+  # Um papel por grupo de funcao, com politica escrita a mao. Nenhuma politica
+  # gerenciada ampla: se a funcao for comprometida, o invasor herda so isto.
+  PapelColeta:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${Projeto}-papel-coleta'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: 'sts:AssumeRole'
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole'
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AWSXRayDaemonWriteAccess'
+      Policies:
+        - PolicyName: coleta-minima
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: LerChaveDasApis
+                Effect: Allow
+                Action: 'secretsmanager:GetSecretValue'
+                Resource: !ImportValue
+                  'Fn::Sub': '${Projeto}-segredo-arn'
+              - Sid: GravarTextoBruto
+                Effect: Allow
+                Action: 's3:PutObject'
+                Resource: !Sub
+                  - '${Arn}/bruto/*'
+                  - Arn: !ImportValue
+                      'Fn::Sub': '${Projeto}-bucket-bruto-arn'
+              - Sid: UsarChaveDoProjeto
+                Effect: Allow
+                Action:
+                  - 'kms:Decrypt'
+                  - 'kms:GenerateDataKey'
+                Resource: !ImportValue
+                  'Fn::Sub': '${Projeto}-chave-arn'
+
+  # --------------------------------------------------------------- noticias
+
+  # GNews como fonte principal e NewsAPI como reserva: se a primeira cair,
+  # o dia nao fica sem coleta. Releases sindicalizados saem varias vezes em
+  # veiculos diferentes, entao a funcao deduplica pelo titulo normalizado.
+  FuncaoColeta:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${Projeto}-coleta'
+      Description: Coleta noticias sobre a empresa, com fonte reserva e deduplicacao.
+      Runtime: !Ref Runtime
+      Architectures: [arm64]
+      Handler: lambda_function.lambda_handler
+      Role: !GetAtt PapelColeta.Arn
+      Timeout: 30
+      MemorySize: 512
+      TracingConfig: { Mode: Active }
+      Environment:
+        Variables:
+          SEGREDO: !ImportValue
+            'Fn::Sub': '${Projeto}-segredo-nome'
+          BUCKET: !ImportValue
+            'Fn::Sub': '${Projeto}-bucket-bruto'
+      Code: ../codigos/lambdas/delphi-coleta/
+
+  LogColeta:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${Projeto}-coleta'
+      RetentionInDays: 30
+
+  # -------------------------------------------------------------- avaliacoes
+
+  # Avaliacoes do Google Maps pela SerpApi: ate 60 por busca, ordenadas da mais
+  # nova para a mais antiga, deduplicadas pelo review_id. A Places API oficial
+  # do Google devolve no maximo 5, sem paginacao - cinco nao fazem um monitor.
+  FuncaoColetaAvaliacoes:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${Projeto}-coleta-avaliacoes'
+      Description: Coleta avaliacoes do Google Maps e conta as estrelas.
+      Runtime: !Ref Runtime
+      Architectures: [arm64]
+      Handler: lambda_function.lambda_handler
+      Role: !GetAtt PapelColeta.Arn
+      Timeout: 30
+      MemorySize: 512
+      TracingConfig: { Mode: Active }
+      Environment:
+        Variables:
+          SEGREDO: !ImportValue
+            'Fn::Sub': '${Projeto}-segredo-nome'
+          BUCKET: !ImportValue
+            'Fn::Sub': '${Projeto}-bucket-bruto'
+      Code: ../codigos/lambdas/delphi-coleta-avaliacoes/
+
+  LogColetaAvaliacoes:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${Projeto}-coleta-avaliacoes'
+      RetentionInDays: 30
+
+Outputs:
+
+  FuncaoColetaArn:
+    Value: !GetAtt FuncaoColeta.Arn
+    Export: { Name: !Sub '${Projeto}-funcao-coleta-arn' }
+
+  FuncaoColetaAvaliacoesArn:
+    Value: !GetAtt FuncaoColetaAvaliacoes.Arn
+    Export: { Name: !Sub '${Projeto}-funcao-coleta-avaliacoes-arn' }
+
+  FuncaoColetaNome:
+    Value: !Ref FuncaoColeta
+    Export: { Name: !Sub '${Projeto}-funcao-coleta' }
+
+  FuncaoColetaAvaliacoesNome:
+    Value: !Ref FuncaoColetaAvaliacoes
+    Export: { Name: !Sub '${Projeto}-funcao-coleta-avaliacoes' }

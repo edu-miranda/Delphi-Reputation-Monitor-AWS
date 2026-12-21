@@ -1,0 +1,380 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Delphi 00 - Fundacao. Chave do KMS, os tres buckets, a tabela do DynamoDB,
+  o segredo das chaves de API, a trilha de auditoria e o teto de gasto.
+  Nenhuma outra pilha sobe sem esta.
+
+Parameters:
+
+  Projeto:
+    Type: String
+    Default: delphi
+    AllowedPattern: '[a-z][a-z0-9-]{2,20}'
+    Description: Prefixo de todos os nomes de recurso. Use outro valor para subir uma copia de teste ao lado da principal.
+
+  EmailAlertas:
+    Type: String
+    Description: Para onde vao os avisos de orcamento.
+    AllowedPattern: '[^@]+@[^@]+\.[^@]+'
+
+  TetoOrcamento:
+    Type: Number
+    Default: 5
+    MinValue: 1
+    Description: Teto mensal em dolares. O alerta dispara em 80% do real e em 100% do previsto.
+
+  DiasBruto:
+    Type: Number
+    Default: 365
+    Description: Por quantos dias o texto coletado fica no S3. E a materia-prima do Athena, entao vale guardar o ano inteiro.
+
+  DiasAudio:
+    Type: Number
+    Default: 90
+    Description: Por quantos dias os boletins em MP3 ficam no S3. Audio velho nao se reescuta, e ocupa mais espaco que texto.
+
+  CriarGuardDuty:
+    Type: String
+    Default: 'nao'
+    AllowedValues: ['sim', 'nao']
+    Description: >
+      Deixe em nao se a conta ja tiver o GuardDuty ligado - so existe um detector
+      por conta e por regiao, e a criacao falha se ja houver um.
+
+  CriarTrilha:
+    Type: String
+    Default: 'sim'
+    AllowedValues: ['sim', 'nao']
+    Description: Deixe em nao se a conta ja tiver uma trilha do CloudTrail cobrindo esta regiao.
+
+Conditions:
+  ComGuardDuty: !Equals [!Ref CriarGuardDuty, 'sim']
+  ComTrilha: !Equals [!Ref CriarTrilha, 'sim']
+
+Resources:
+
+  # ----------------------------------------------------------------- chave
+
+  # Uma chave propria, e nao a gerenciada pela AWS, por tres motivos:
+  # a politica lista nominalmente quem pode usar, o uso fica registrado,
+  # e desligar a chave torna o dado ilegivel de uma vez.
+  Chave:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: !Sub 'Chave do projeto ${Projeto}'
+      EnableKeyRotation: true
+      PendingWindowInDays: 7
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: PermissoesDeUsuarioIAM
+            Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'
+            Action: 'kms:*'
+            Resource: '*'
+          # O CloudFront le o painel de um bucket cifrado: alem de ler o objeto,
+          # precisa decifrar. A condicao prende a permissao a uma distribuicao so.
+          - Sid: PermitirCloudFrontDescriptografar
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: 'kms:Decrypt'
+            Resource: '*'
+            Condition:
+              StringLike:
+                'AWS:SourceArn': !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*'
+
+  # Retain junto com a chave: sem isso o apelido some na exclusao da pilha e a
+  # chave fica orfa, sem nome, dificil de achar e cobrando por mes.
+  ChaveApelido:
+    Type: AWS::KMS::Alias
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      AliasName: !Sub 'alias/${Projeto}'
+      TargetKeyId: !Ref Chave
+
+  # ---------------------------------------------------------------- buckets
+
+  # O texto coletado, em JSON Lines, particionado por data de coleta.
+  # E a mesma pasta que o Glue cataloga e o Athena consulta.
+  BucketBruto:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub '${Projeto}-bruto-${AWS::AccountId}'
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !GetAtt Chave.Arn
+            BucketKeyEnabled: true
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: limpeza
+            Status: Enabled
+            ExpirationInDays: !Ref DiasBruto
+
+  BucketAudio:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub '${Projeto}-audio-${AWS::AccountId}'
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !GetAtt Chave.Arn
+            BucketKeyEnabled: true
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: limpeza
+            Status: Enabled
+            ExpirationInDays: !Ref DiasAudio
+
+  # O painel e um arquivo so. Fica privado: quem entrega e o CloudFront, por OAC.
+  BucketPainel:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub '${Projeto}-painel-${AWS::AccountId}'
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !GetAtt Chave.Arn
+            BucketKeyEnabled: true
+      VersioningConfiguration:
+        Status: Enabled
+      # O HTML nao expira - so os marcadores de exclusao, que sobram quando
+      # uma versao e substituida e nao servem para nada depois.
+      LifecycleConfiguration:
+        Rules:
+          - Id: limpeza
+            Status: Enabled
+            ExpiredObjectDeleteMarker: true
+
+  # ----------------------------------------------------------------- tabela
+
+  # Tabela unica. A chave de particao separa empresa de configuracao e de cache;
+  # a de ordenacao separa o agregado do dia, os aspectos e as marcas de leitura.
+  Tabela:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub '${Projeto}-historico'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: termo
+          AttributeType: S
+        - AttributeName: data_aspecto
+          AttributeType: S
+      KeySchema:
+        - AttributeName: termo
+          KeyType: HASH
+        - AttributeName: data_aspecto
+          KeyType: RANGE
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+        SSEType: KMS
+        KMSMasterKeyId: !GetAtt Chave.Arn
+
+  # ---------------------------------------------------------------- segredo
+
+  # Nasce com texto de preenchimento. As chaves de verdade entram depois,
+  # pelo console ou pela CLI - nunca pelo template, que vai para o repositorio.
+  Segredo:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub '${Projeto}/apis'
+      Description: Chaves das APIs externas de noticia e de avaliacao.
+      KmsKeyId: !Ref Chave
+      SecretString: '{"apikey":"PREENCHER","apikey_reserva":"PREENCHER","apikey_serpapi":"PREENCHER"}'
+
+  # ---------------------------------------------------------------- trilha
+
+  BucketTrilha:
+    Type: AWS::S3::Bucket
+    Condition: ComTrilha
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub '${Projeto}-trilha-${AWS::AccountId}'
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: expirar-trilha
+            Status: Enabled
+            ExpirationInDays: 365
+
+  PoliticaBucketTrilha:
+    Type: AWS::S3::BucketPolicy
+    Condition: ComTrilha
+    Properties:
+      Bucket: !Ref BucketTrilha
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: PermitirLeituraDeAcl
+            Effect: Allow
+            Principal:
+              Service: cloudtrail.amazonaws.com
+            Action: 's3:GetBucketAcl'
+            Resource: !GetAtt BucketTrilha.Arn
+          - Sid: PermitirEscritaDaTrilha
+            Effect: Allow
+            Principal:
+              Service: cloudtrail.amazonaws.com
+            Action: 's3:PutObject'
+            Resource: !Sub '${BucketTrilha.Arn}/AWSLogs/${AWS::AccountId}/*'
+            Condition:
+              StringEquals:
+                's3:x-amz-acl': bucket-owner-full-control
+
+  # Com validacao de arquivo: adulterar o proprio log passa a ser detectavel.
+  Trilha:
+    Type: AWS::CloudTrail::Trail
+    Condition: ComTrilha
+    DependsOn: PoliticaBucketTrilha
+    Properties:
+      TrailName: !Sub '${Projeto}-trilha'
+      S3BucketName: !Ref BucketTrilha
+      IsLogging: true
+      IsMultiRegionTrail: true
+      IncludeGlobalServiceEvents: true
+      EnableLogFileValidation: true
+
+  # -------------------------------------------------------------- vigilancia
+
+  Vigilancia:
+    Type: AWS::GuardDuty::Detector
+    Condition: ComGuardDuty
+    Properties:
+      Enable: true
+      FindingPublishingFrequency: SIX_HOURS
+
+  # ---------------------------------------------------------------- orcamento
+
+  # O alerta do previsto e o que vale: avisa no dia 8 que, no ritmo atual,
+  # o mes fecha acima do teto. O do real so avisa com o dinheiro ja gasto.
+  Orcamento:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub '${Projeto}-teto'
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: !Ref TetoOrcamento
+          Unit: USD
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref EmailAlertas
+        - Notification:
+            NotificationType: FORECASTED
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref EmailAlertas
+
+Outputs:
+
+  ChaveArn:
+    Value: !GetAtt Chave.Arn
+    Export: { Name: !Sub '${Projeto}-chave-arn' }
+
+  ChaveId:
+    Value: !Ref Chave
+    Export: { Name: !Sub '${Projeto}-chave-id' }
+
+  BucketBrutoNome:
+    Value: !Ref BucketBruto
+    Export: { Name: !Sub '${Projeto}-bucket-bruto' }
+
+  BucketBrutoArn:
+    Value: !GetAtt BucketBruto.Arn
+    Export: { Name: !Sub '${Projeto}-bucket-bruto-arn' }
+
+  BucketAudioNome:
+    Value: !Ref BucketAudio
+    Export: { Name: !Sub '${Projeto}-bucket-audio' }
+
+  BucketAudioArn:
+    Value: !GetAtt BucketAudio.Arn
+    Export: { Name: !Sub '${Projeto}-bucket-audio-arn' }
+
+  BucketPainelNome:
+    Value: !Ref BucketPainel
+    Export: { Name: !Sub '${Projeto}-bucket-painel' }
+
+  BucketPainelArn:
+    Value: !GetAtt BucketPainel.Arn
+    Export: { Name: !Sub '${Projeto}-bucket-painel-arn' }
+
+  BucketPainelDominio:
+    Value: !GetAtt BucketPainel.RegionalDomainName
+    Export: { Name: !Sub '${Projeto}-bucket-painel-dominio' }
+
+  BucketAudioDominio:
+    Value: !GetAtt BucketAudio.RegionalDomainName
+    Export: { Name: !Sub '${Projeto}-bucket-audio-dominio' }
+
+  TabelaNome:
+    Value: !Ref Tabela
+    Export: { Name: !Sub '${Projeto}-tabela' }
+
+  TabelaArn:
+    Value: !GetAtt Tabela.Arn
+    Export: { Name: !Sub '${Projeto}-tabela-arn' }
+
+  SegredoArn:
+    Value: !Ref Segredo
+    Export: { Name: !Sub '${Projeto}-segredo-arn' }
+
+  SegredoNome:
+    Value: !Sub '${Projeto}/apis'
+    Export: { Name: !Sub '${Projeto}-segredo-nome' }

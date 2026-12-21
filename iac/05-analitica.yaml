@@ -1,0 +1,162 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Delphi 05 - Analitica. Catalogo do Glue sobre os arquivos do S3 e workgroup do
+  Athena com teto de varredura. E o que responde pergunta de campo exato sobre o
+  historico, sem subir banco nenhum. Depende da pilha 00.
+
+Parameters:
+
+  Projeto:
+    Type: String
+    Default: delphi
+    AllowedPattern: '[a-z][a-z0-9-]{2,20}'
+
+  HorarioCatalogo:
+    Type: String
+    Default: 'cron(00 06 ? * SUN *)'
+    Description: >
+      Semanal, e nao diario, porque o Glue cobra minimo de dez minutos por
+      execucao e o formato dos arquivos nunca muda - so as particoes.
+
+  TetoVarreduraMb:
+    Type: Number
+    Default: 1024
+    Description: Quanto uma consulta pode varrer antes de ser cancelada. Impede que um SQL mal escrito vire conta.
+
+Resources:
+
+  # Os resultados das consultas ficam em bucket proprio, fora do bucket de dados:
+  # senao o crawler tentaria catalogar os proprios resultados.
+  BucketAthena:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub '${Projeto}-athena-${AWS::AccountId}'
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !ImportValue
+                'Fn::Sub': '${Projeto}-chave-arn'
+            BucketKeyEnabled: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: expirar-resultados
+            Status: Enabled
+            ExpirationInDays: 30
+
+  Catalogo:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput:
+        Name: !Ref Projeto
+        Description: Avaliacoes e noticias coletadas, particionadas por data.
+
+  PapelGlue:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${Projeto}-papel-glue'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: glue.amazonaws.com }
+            Action: 'sts:AssumeRole'
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSGlueServiceRole'
+      Policies:
+        - PolicyName: glue-minima
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: LerBruto
+                Effect: Allow
+                Action:
+                  - 's3:GetObject'
+                  - 's3:ListBucket'
+                Resource:
+                  - !ImportValue
+                    'Fn::Sub': '${Projeto}-bucket-bruto-arn'
+                  - !Sub
+                    - '${Arn}/*'
+                    - Arn: !ImportValue
+                        'Fn::Sub': '${Projeto}-bucket-bruto-arn'
+              - Sid: UsarChaveDoProjeto
+                Effect: Allow
+                Action:
+                  - 'kms:Decrypt'
+                  - 'kms:GenerateDataKey'
+                Resource: !ImportValue
+                  'Fn::Sub': '${Projeto}-chave-arn'
+
+  # Os arquivos sao JSON Lines: um objeto por linha. Em array JSON unico o
+  # crawler infere uma coluna so, do tipo array de struct, e toda consulta a
+  # um campo falha com COLUMN_NOT_FOUND.
+  Crawler:
+    Type: AWS::Glue::Crawler
+    Properties:
+      Name: !Sub '${Projeto}-crawler'
+      Role: !GetAtt PapelGlue.Arn
+      DatabaseName: !Ref Catalogo
+      Description: Descobre o esquema e as particoes dos arquivos coletados.
+      Targets:
+        S3Targets:
+          - Path: !Sub
+              - 's3://${Bucket}/bruto/avaliacoes/'
+              - Bucket: !ImportValue
+                  'Fn::Sub': '${Projeto}-bucket-bruto'
+          - Path: !Sub
+              - 's3://${Bucket}/bruto/noticias/'
+              - Bucket: !ImportValue
+                  'Fn::Sub': '${Projeto}-bucket-bruto'
+      Schedule:
+        ScheduleExpression: !Ref HorarioCatalogo
+      SchemaChangePolicy:
+        UpdateBehavior: UPDATE_IN_DATABASE
+        DeleteBehavior: DEPRECATE_IN_DATABASE
+      RecrawlPolicy:
+        RecrawlBehavior: CRAWL_EVERYTHING
+
+  # MELHORIA, nao espelhamento: na conta de origem as consultas rodavam no
+  # workgroup 'primary', sem local de resultado, sem criptografia e sem teto de
+  # varredura. Workgroup proprio com teto e o que impede uma consulta mal
+  # escrita de varrer o bucket inteiro e virar conta.
+  Workgroup:
+    Type: AWS::Athena::WorkGroup
+    Properties:
+      Name: !Sub '${Projeto}-consultas'
+      Description: Consultas sobre o historico, com teto de varredura.
+      State: ENABLED
+      RecursiveDeleteOption: true
+      WorkGroupConfiguration:
+        EnforceWorkGroupConfiguration: true
+        PublishCloudWatchMetricsEnabled: true
+        BytesScannedCutoffPerQuery: !Sub '${TetoVarreduraMb}000000'
+        ResultConfiguration:
+          OutputLocation: !Sub 's3://${BucketAthena}/resultados/'
+          EncryptionConfiguration:
+            EncryptionOption: SSE_KMS
+            KmsKey: !ImportValue
+              'Fn::Sub': '${Projeto}-chave-arn'
+
+Outputs:
+
+  CatalogoNome:
+    Description: Selecione este banco no editor do Athena, ou qualifique na consulta (FROM delphi.avaliacoes). Sem isso, a consulta roda no banco default e devolve TABLE_NOT_FOUND.
+    Value: !Ref Catalogo
+    Export: { Name: !Sub '${Projeto}-catalogo' }
+
+  WorkgroupNome:
+    Value: !Ref Workgroup
+    Export: { Name: !Sub '${Projeto}-workgroup' }
+
+  CrawlerNome:
+    Value: !Ref Crawler
+    Export: { Name: !Sub '${Projeto}-crawler' }

@@ -1,0 +1,26 @@
+[
+  {
+    "termo":        { "S": "_config" },
+    "data_aspecto": { "S": "empresa#carrefour-tambore" },
+    "empresa":      { "S": "carrefour-tambore" },
+    "nome":         { "S": "Carrefour Tamboré" },
+    "tipo":         { "S": "avaliacao" },
+    "busca":        { "S": "ChIJ7a-5Ix0Cz5QRws-JnLgp9Ng" }
+  },
+  {
+    "termo":        { "S": "_config" },
+    "data_aspecto": { "S": "empresa#padaria-aurora" },
+    "empresa":      { "S": "padaria-aurora" },
+    "nome":         { "S": "Padaria Aurora" },
+    "tipo":         { "S": "avaliacao" },
+    "busca":        { "S": "COLE-AQUI-O-PLACE-ID" }
+  },
+  {
+    "termo":        { "S": "_config" },
+    "data_aspecto": { "S": "empresa#aws" },
+    "empresa":      { "S": "aws" },
+    "nome":         { "S": "Amazon Web Services" },
+    "tipo":         { "S": "noticia" },
+    "busca":        { "S": "Amazon Web Services" }
+  }
+]

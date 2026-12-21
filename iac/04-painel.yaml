@@ -1,0 +1,438 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Delphi 04 - Painel. Cognito com PKCE, API Gateway com autorizador JWT, a funcao
+  que serve os dados, e o CloudFront entregando tudo sob um dominio so.
+  Depende das pilhas 00 e 02. Implantar DUAS vezes - veja UrlPainel.
+
+Parameters:
+
+  Projeto:
+    Type: String
+    Default: delphi
+    AllowedPattern: '[a-z][a-z0-9-]{2,20}'
+
+  Runtime:
+    Type: String
+    Default: python3.15
+    AllowedValues: [python3.12, python3.13, python3.15]
+
+  UrlPainel:
+    Type: String
+    Default: 'http://localhost:5500/'
+    Description: >
+      OVO E GALINHA: o Cognito precisa saber o endereco de retorno, que so existe
+      depois que o CloudFront sobe. Implante a primeira vez com o valor padrao,
+      pegue o DominioPainel na saida da pilha, e implante de novo passando
+      https://SEU-DOMINIO.cloudfront.net/ - com a barra no fim.
+
+  TetoRequisicoes:
+    Type: Number
+    Default: 2
+    Description: Requisicoes por segundo no estagio da API. Painel interno de poucos usuarios nao precisa de mais.
+
+  TetoRajada:
+    Type: Number
+    Default: 5
+    Description: Pico instantaneo tolerado acima do teto por segundo.
+
+  CriarWaf:
+    Type: String
+    Default: 'nao'
+    AllowedValues: ['sim', 'nao']
+    Description: >
+      Deixe em nao se a distribuicao usar o plano Free do CloudFront, que ja
+      inclui o WAF com ate 5 regras sem mensalidade. Em sim, cria um Web ACL
+      proprio do WAFv2, que e cobrado a parte.
+
+Conditions:
+  ComWaf: !Equals [!Ref CriarWaf, 'sim']
+
+Mappings:
+  # Identificadores das politicas gerenciadas pela AWS. Sao constantes globais.
+  Politicas:
+    Cache:
+      Otimizado: 658327ea-f89d-4fab-a63d-7e88639e58f6
+      Desligado: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+    Origem:
+      TodoViewerMenosHost: b689b0a8-53d0-40ab-baf2-68738e2966ac
+
+Resources:
+
+  # ----------------------------------------------------------------- cognito
+
+  # Autocadastro desligado: e um painel interno, os usuarios sao criados a mao.
+  Usuarios:
+    Type: AWS::Cognito::UserPool
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      UserPoolName: !Sub '${Projeto}-usuarios'
+      AdminCreateUserConfig: { AllowAdminCreateUserOnly: true }
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      MfaConfiguration: 'OFF'
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          TemporaryPasswordValidityDays: 7
+
+  DominioLogin:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      UserPoolId: !Ref Usuarios
+      Domain: !Sub '${Projeto}-${AWS::AccountId}'
+
+  # Cliente publico, sem segredo: a pagina e estatica e nao tem onde esconder um.
+  # O PKCE prova a identidade do cliente sem segredo guardado.
+  ClienteSpa:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub '${Projeto}-painel'
+      UserPoolId: !Ref Usuarios
+      GenerateSecret: false
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email]
+      SupportedIdentityProviders: [COGNITO]
+      CallbackURLs:
+        - !Ref UrlPainel
+        - 'http://localhost:5500/'
+      # CORRECAO, nao espelhamento: na conta de origem esta lista esta VAZIA,
+      # e o botao Sair do painel cai em pagina de erro - o Cognito recusa
+      # logout_uri que nao esteja registrado aqui.
+      LogoutURLs:
+        - !Ref UrlPainel
+        - 'http://localhost:5500/'
+      ExplicitAuthFlows: [ALLOW_USER_AUTH, ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+
+  # ------------------------------------------------------------------- papel
+
+  PapelApi:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${Projeto}-papel-api'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: 'sts:AssumeRole'
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole'
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AWSXRayDaemonWriteAccess'
+      Policies:
+        - PolicyName: api-minima
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # Query para ler; Put e Delete para o checklist de leitura e para
+              # o cache de traducao, que vive na propria tabela.
+              - Sid: LerEGravarHistorico
+                Effect: Allow
+                Action:
+                  - 'dynamodb:Query'
+                  - 'dynamodb:PutItem'
+                  - 'dynamodb:DeleteItem'
+                  - 'dynamodb:BatchWriteItem'
+                Resource: !ImportValue
+                  'Fn::Sub': '${Projeto}-tabela-arn'
+              # O agregado vem do DynamoDB; o texto bruto vem do S3, que e o
+              # mesmo arquivo que o Athena consulta. Nada e duplicado.
+              - Sid: LerTextoBruto
+                Effect: Allow
+                Action: 's3:GetObject'
+                Resource: !Sub
+                  - '${Arn}/bruto/*'
+                  - Arn: !ImportValue
+                      'Fn::Sub': '${Projeto}-bucket-bruto-arn'
+              - Sid: TraduzirRotulos
+                Effect: Allow
+                Action: 'translate:TranslateText'
+                Resource: '*'
+              - Sid: UsarChaveDoProjeto
+                Effect: Allow
+                Action:
+                  - 'kms:Decrypt'
+                  - 'kms:GenerateDataKey'
+                Resource: !ImportValue
+                  'Fn::Sub': '${Projeto}-chave-arn'
+
+  # Traduz a interface sob demanda e guarda o resultado na propria tabela:
+  # a segunda visita no mesmo idioma nao chama o Translate nenhuma vez.
+  FuncaoApi:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${Projeto}-api'
+      Description: Serve o painel - agregado, texto bruto, checklist e traducao.
+      Runtime: !Ref Runtime
+      Architectures: [arm64]
+      Handler: lambda_function.lambda_handler
+      Role: !GetAtt PapelApi.Arn
+      Timeout: 30
+      MemorySize: 512
+      TracingConfig: { Mode: Active }
+      Environment:
+        Variables:
+          TABELA: !ImportValue
+            'Fn::Sub': '${Projeto}-tabela'
+          BUCKET_BRUTO: !ImportValue
+            'Fn::Sub': '${Projeto}-bucket-bruto'
+      Code: ../codigos/lambdas/delphi-api/
+
+  LogApi:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${Projeto}-api'
+      RetentionInDays: 30
+
+  # ------------------------------------------------------------- api gateway
+
+  # HTTP API, nao REST API: mais barata e sem os recursos que o projeto nao usa.
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub '${Projeto}-api-gw'
+      ProtocolType: HTTP
+
+  # O autorizador valida o campo aud do token contra o Client ID - e esse campo
+  # so existe no ID token. Mandar o access token devolve 401.
+  Autorizador:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref Api
+      Name: !Sub '${Projeto}-cognito'
+      AuthorizerType: JWT
+      IdentitySource: ['$request.header.Authorization']
+      JwtConfiguration:
+        Audience: [!Ref ClienteSpa]
+        Issuer: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${Usuarios}'
+
+  Integracao:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt FuncaoApi.Arn
+      PayloadFormatVersion: '2.0'
+
+  RotaLeitura:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: 'GET /api/painel'
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Autorizador
+      Target: !Sub 'integrations/${Integracao}'
+
+  # A rota de escrita nasce com o MESMO autorizador da de leitura.
+  # Rota nova sem autorizador anexado e rota aberta, e o console nao avisa.
+  RotaEscrita:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: 'POST /api/painel'
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Autorizador
+      Target: !Sub 'integrations/${Integracao}'
+
+  Estagio:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref Api
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingRateLimit: !Ref TetoRequisicoes
+        ThrottlingBurstLimit: !Ref TetoRajada
+
+  PermissaoApi:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !GetAtt FuncaoApi.Arn
+      Action: 'lambda:InvokeFunction'
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*'
+
+  # -------------------------------------------------------------- cloudfront
+
+  # Com OAC o bucket so aceita pedido assinado pela distribuicao. O bucket
+  # continua privado e nao existe URL direta que funcione.
+  Oac:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub '${Projeto}-oac'
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  Waf:
+    Type: AWS::WAFv2::WebACL
+    Condition: ComWaf
+    Properties:
+      Name: !Sub '${Projeto}-waf'
+      Scope: CLOUDFRONT
+      DefaultAction: { Allow: {} }
+      VisibilityConfig:
+        SampledRequestsEnabled: true
+        CloudWatchMetricsEnabled: true
+        MetricName: !Sub '${Projeto}-waf'
+      Rules:
+        - Name: limite-de-taxa
+          Priority: 0
+          Action: { Block: {} }
+          Statement:
+            RateBasedStatement:
+              Limit: 2000
+              AggregateKeyType: IP
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: limite-de-taxa
+        - Name: regras-gerenciadas
+          Priority: 1
+          OverrideAction: { None: {} }
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesCommonRuleSet
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: regras-gerenciadas
+
+  # Tudo sob o mesmo dominio: isso ELIMINA o CORS pela raiz, em vez de remendar
+  # com cabecalhos. Tres origens, tres comportamentos, em ordem de precedencia.
+  Distribuicao:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub 'Painel do ${Projeto}'
+        DefaultRootObject: index.html
+        HttpVersion: http2
+        # PriceClass_All, e nao o mais barato: o painel e acessado do Brasil, e
+        # as classes reduzidas cobrem so Estados Unidos e Europa.
+        PriceClass: PriceClass_All
+        WebACLId: !If [ComWaf, !GetAtt Waf.Arn, !Ref 'AWS::NoValue']
+        Origins:
+          - Id: painel
+            DomainName: !ImportValue
+              'Fn::Sub': '${Projeto}-bucket-painel-dominio'
+            OriginAccessControlId: !GetAtt Oac.Id
+            S3OriginConfig: { OriginAccessIdentity: '' }
+          - Id: audio
+            DomainName: !ImportValue
+              'Fn::Sub': '${Projeto}-bucket-audio-dominio'
+            OriginAccessControlId: !GetAtt Oac.Id
+            S3OriginConfig: { OriginAccessIdentity: '' }
+          - Id: api
+            DomainName: !Select [2, !Split ['/', !GetAtt Api.ApiEndpoint]]
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+        CacheBehaviors:
+          # Sem cache, e repassando todos os cabecalhos do viewer menos o Host.
+          # Sem isso o CloudFront descarta o Authorization e a API devolve 401.
+          - PathPattern: '/api/*'
+            TargetOriginId: api
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+            CachePolicyId: !FindInMap [Politicas, Cache, Desligado]
+            OriginRequestPolicyId: !FindInMap [Politicas, Origem, TodoViewerMenosHost]
+          - PathPattern: '/boletim/*'
+            TargetOriginId: audio
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachePolicyId: !FindInMap [Politicas, Cache, Otimizado]
+        DefaultCacheBehavior:
+          TargetOriginId: painel
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD]
+          CachePolicyId: !FindInMap [Politicas, Cache, Otimizado]
+        ViewerCertificate:
+          CloudFrontDefaultCertificate: true
+
+  # ------------------------------------------------- politicas dos buckets
+
+  # A condicao prende a permissao a esta distribuicao: nenhuma outra, de
+  # nenhuma conta, consegue ler o bucket.
+  PoliticaPainel:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !ImportValue
+        'Fn::Sub': '${Projeto}-bucket-painel'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: PermitirCloudFront
+            Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: 's3:GetObject'
+            Resource: !Sub
+              - '${Arn}/*'
+              - Arn: !ImportValue
+                  'Fn::Sub': '${Projeto}-bucket-painel-arn'
+            Condition:
+              StringEquals:
+                'AWS:SourceArn': !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribuicao}'
+
+  # CORRECAO, nao espelhamento: na conta de origem este bucket esta SEM
+  # politica. O comportamento /boletim/* aponta para ele com OAC, mas o bucket
+  # nao autoriza leitura - o primeiro MP3 servido daria AccessDenied. O defeito
+  # nunca apareceu porque nenhum boletim chegou a ser gerado.
+  PoliticaAudio:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !ImportValue
+        'Fn::Sub': '${Projeto}-bucket-audio'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: PermitirCloudFront
+            Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: 's3:GetObject'
+            Resource: !Sub
+              - '${Arn}/boletim/*'
+              - Arn: !ImportValue
+                  'Fn::Sub': '${Projeto}-bucket-audio-arn'
+            Condition:
+              StringEquals:
+                'AWS:SourceArn': !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribuicao}'
+
+Outputs:
+
+  DominioPainel:
+    Description: Abra isto no navegador. E tambem o valor de UrlPainel na segunda implantacao, com https:// na frente e barra no fim.
+    Value: !GetAtt Distribuicao.DomainName
+    Export: { Name: !Sub '${Projeto}-dominio-painel' }
+
+  DistribuicaoId:
+    Value: !Ref Distribuicao
+    Export: { Name: !Sub '${Projeto}-distribuicao-id' }
+
+  ApiId:
+    Value: !Ref Api
+    Export: { Name: !Sub '${Projeto}-api-id' }
+
+  FuncaoApiNome:
+    Value: !Ref FuncaoApi
+    Export: { Name: !Sub '${Projeto}-funcao-api' }
+
+  DominioCognito:
+    Description: Valor de CFG.dominio no index.html.
+    Value: !Sub 'https://${DominioLogin}.auth.${AWS::Region}.amazoncognito.com'
+    Export: { Name: !Sub '${Projeto}-dominio-cognito' }
+
+  ClienteId:
+    Description: Valor de CFG.cliente no index.html.
+    Value: !Ref ClienteSpa
+    Export: { Name: !Sub '${Projeto}-cliente-id' }

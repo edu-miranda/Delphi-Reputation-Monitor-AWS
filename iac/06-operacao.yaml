@@ -1,0 +1,203 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Delphi 06 - Operacao. Canal de aviso, os quatro alarmes e a copia da tabela
+  em cofre proprio. Tudo aqui cabe no nivel gratuito.
+  Depende das pilhas 00, 03 e 04.
+
+Parameters:
+
+  Projeto:
+    Type: String
+    Default: delphi
+    AllowedPattern: '[a-z][a-z0-9-]{2,20}'
+
+  EmailAlertas:
+    Type: String
+    AllowedPattern: '[^@]+@[^@]+\.[^@]+'
+    Description: >
+      A AWS manda um e-mail de confirmacao. CLIQUE NO LINK: sem isso a
+      assinatura fica pendente e nenhum alarme chega.
+
+  RetencaoBackup:
+    Type: Number
+    Default: 35
+    MinValue: 1
+    Description: Por quantos dias as copias da tabela ficam no cofre.
+
+  HorarioBackup:
+    Type: String
+    Default: 'cron(30 0 ? * * *)'
+    Description: No fuso definido abaixo. O padrao e 00h30 - depois da coleta das 22h, com o dia ja fechado.
+
+  FusoBackup:
+    Type: String
+    Default: America/Sao_Paulo
+    Description: Declarar o fuso evita que o horario escorregue no horario de verao.
+
+Resources:
+
+  # ------------------------------------------------------------------ aviso
+
+  Avisos:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub '${Projeto}-alertas'
+      DisplayName: !Sub 'Alertas do ${Projeto}'
+
+  AssinaturaEmail:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref Avisos
+      Protocol: email
+      Endpoint: !Ref EmailAlertas
+
+  # ---------------------------------------------------------------- alarmes
+
+  AlarmeExecucaoFalhou:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${Projeto}-execucao-falhou'
+      AlarmDescription: A execucao diaria terminou em falha.
+      Namespace: AWS/States
+      MetricName: ExecutionsFailed
+      Dimensions:
+        - Name: StateMachineArn
+          Value: !ImportValue
+            'Fn::Sub': '${Projeto}-maquina-arn'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Avisos]
+
+  # O alarme que quase ninguem cria, e o que pega o pior defeito.
+  # Alarme de erro nao dispara quando o problema e nada ter acontecido: nao ha
+  # execucao para falhar. E o TreatMissingData: breaching que transforma o
+  # silencio em aviso.
+  AlarmeNaoRodou:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${Projeto}-nao-rodou'
+      AlarmDescription: Passou um dia sem nenhuma execucao - o agendador pode ter parado.
+      Namespace: AWS/States
+      MetricName: ExecutionsStarted
+      Dimensions:
+        - Name: StateMachineArn
+          Value: !ImportValue
+            'Fn::Sub': '${Projeto}-maquina-arn'
+      Statistic: Sum
+      Period: 86400
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref Avisos]
+
+  AlarmeLambdaErro:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${Projeto}-lambda-erro'
+      AlarmDescription: Alguma funcao do projeto registrou erro.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Avisos]
+
+  AlarmeApi5xx:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${Projeto}-api-5xx'
+      AlarmDescription: O painel esta devolvendo erro de servidor.
+      Namespace: AWS/ApiGateway
+      MetricName: 5xx
+      Dimensions:
+        - Name: ApiId
+          Value: !ImportValue
+            'Fn::Sub': '${Projeto}-api-id'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Avisos]
+
+  # ----------------------------------------------------------------- backup
+
+  # Resolve problema diferente do PITR: o PITR desfaz um estrago DENTRO da
+  # tabela; o backup devolve a tabela inteira depois de ela ser apagada.
+  #
+  # O bloqueio do cofre fica DESLIGADO de proposito: em modo de conformidade e
+  # irreversivel, e num projeto temporario deixaria um recurso impossivel de
+  # apagar, cobrando para sempre.
+  Cofre:
+    Type: AWS::Backup::BackupVault
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BackupVaultName: !Sub '${Projeto}-cofre'
+
+  PapelBackup:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${Projeto}-papel-backup'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: backup.amazonaws.com }
+            Action: 'sts:AssumeRole'
+      # Papel nomeado, e nao o AWSBackupDefaultServiceRole que a conta de origem
+      # usa: aquele e criado pelo console na primeira vez que alguem abre o
+      # Backup. Numa conta nova, implantando so por template, ele nao existe.
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForBackup'
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForRestores'
+
+  Plano:
+    Type: AWS::Backup::BackupPlan
+    Properties:
+      BackupPlan:
+        BackupPlanName: !Sub '${Projeto}-plano'
+        BackupPlanRule:
+          - RuleName: diario
+            TargetBackupVault: !Ref Cofre
+            ScheduleExpression: !Ref HorarioBackup
+            ScheduleExpressionTimezone: !Ref FusoBackup
+            StartWindowMinutes: 480
+            CompletionWindowMinutes: 10080
+            Lifecycle:
+              DeleteAfterDays: !Ref RetencaoBackup
+
+  # Plano sem recurso atribuido roda todo dia e nao faz backup de nada, calado.
+  Atribuicao:
+    Type: AWS::Backup::BackupSelection
+    Properties:
+      BackupPlanId: !Ref Plano
+      BackupSelection:
+        SelectionName: !Sub '${Projeto}-tabela'
+        IamRoleArn: !GetAtt PapelBackup.Arn
+        Resources:
+          - !ImportValue
+            'Fn::Sub': '${Projeto}-tabela-arn'
+
+Outputs:
+
+  TopicoAvisos:
+    Value: !Ref Avisos
+    Export: { Name: !Sub '${Projeto}-topico-avisos' }
+
+  CofreNome:
+    Value: !Ref Cofre
+    Export: { Name: !Sub '${Projeto}-cofre' }
+
+  Lembrete:
+    Description: Confirme a assinatura do SNS pelo e-mail, senao os alarmes disparam no vazio.
+    Value: !Sub 'Confirme a assinatura enviada para ${EmailAlertas}'

@@ -1,0 +1,204 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Delphi 03 - Orquestracao. A maquina de estados que liga coleta e analise, e o
+  agendador que a dispara uma vez por dia. E esta pilha que transforma funcoes
+  soltas em sistema. Depende das pilhas 00, 01 e 02.
+
+Parameters:
+
+  Projeto:
+    Type: String
+    Default: delphi
+    AllowedPattern: '[a-z][a-z0-9-]{2,20}'
+
+  Horario:
+    Type: String
+    Default: 'cron(0 22 * * ? *)'
+    Description: >
+      Quando a coleta roda. O padrao e 22h: o comercio ja fechou, entao a coleta
+      pega o dia inteiro, inclusive as avaliacoes da noite.
+
+  FusoHorario:
+    Type: String
+    Default: America/Sao_Paulo
+    Description: O EventBridge Scheduler entende fuso nativo; a Rule antiga so entendia UTC.
+
+  AgendamentoAtivo:
+    Type: String
+    Default: 'ENABLED'
+    AllowedValues: ['ENABLED', 'DISABLED']
+    Description: Suba como DISABLED se quiser disparar na mao antes de deixar automatico.
+
+  Paralelismo:
+    Type: Number
+    Default: 5
+    MinValue: 1
+    MaxValue: 40
+    Description: Quantas empresas correm ao mesmo tempo. O limite protege a cota da API de avaliacoes.
+
+Resources:
+
+  # ------------------------------------------------------------------ papel
+
+  PapelEstados:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${Projeto}-papel-estados'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: states.amazonaws.com }
+            Action: 'sts:AssumeRole'
+      # Sem ManagedPolicyArns de proposito. O console anexa AWSLambdaRole ao
+      # criar este papel pelo modelo do Step Functions, e ela concede
+      # lambda:InvokeFunction em TODAS as funcoes da conta - anulando a
+      # restricao da politica em linha, que nomeia exatamente tres.
+      Policies:
+        - PolicyName: estados-minima
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ChamarAsLambdas
+                Effect: Allow
+                Action: 'lambda:InvokeFunction'
+                Resource:
+                  - !ImportValue
+                    'Fn::Sub': '${Projeto}-funcao-coleta-arn'
+                  - !ImportValue
+                    'Fn::Sub': '${Projeto}-funcao-coleta-avaliacoes-arn'
+                  - !ImportValue
+                    'Fn::Sub': '${Projeto}-funcao-analise-arn'
+              # Integracao direta com o DynamoDB: a maquina le a lista de
+              # empresas sem precisar de uma Lambda so para isso.
+              - Sid: LerAConfiguracaoDasEmpresas
+                Effect: Allow
+                Action: 'dynamodb:Query'
+                Resource: !ImportValue
+                  'Fn::Sub': '${Projeto}-tabela-arn'
+              - Sid: UsarAChaveDoProjeto
+                Effect: Allow
+                Action: 'kms:Decrypt'
+                Resource: !ImportValue
+                  'Fn::Sub': '${Projeto}-chave-arn'
+              # O Step Functions usa o mecanismo de vended logs, que exige as
+              # permissoes de ENTREGA de log - e nao as do grupo de logs, que e
+              # onde todo mundo procura. A AWS exige curinga aqui, porque a
+              # entrega e criada antes de o grupo existir.
+              - Sid: EntregarLogNoCloudWatch
+                Effect: Allow
+                Action:
+                  - 'logs:CreateLogDelivery'
+                  - 'logs:GetLogDelivery'
+                  - 'logs:UpdateLogDelivery'
+                  - 'logs:DeleteLogDelivery'
+                  - 'logs:ListLogDeliveries'
+                  - 'logs:PutResourcePolicy'
+                  - 'logs:DescribeResourcePolicies'
+                  - 'logs:DescribeLogGroups'
+                Resource: '*'
+              - Sid: RastreioNoXRay
+                Effect: Allow
+                Action:
+                  - 'xray:PutTraceSegments'
+                  - 'xray:PutTelemetryRecords'
+                  - 'xray:GetSamplingRules'
+                  - 'xray:GetSamplingTargets'
+                Resource: '*'
+
+  LogEstados:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub '/aws/vendedlogs/states/${Projeto}-dia-Logs'
+      RetentionInDays: 30
+
+  # -------------------------------------------------------- maquina de estados
+
+  # Query nativa no DynamoDB -> Map paralelo -> Choice pelo perfil da empresa
+  # -> coletor certo -> analise. Retry com espera crescente para a API externa
+  # que cai, e Catch por empresa: uma falha nao derruba as outras.
+  MaquinaDia:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      StateMachineName: !Sub '${Projeto}-dia'
+      StateMachineType: STANDARD
+      RoleArn: !GetAtt PapelEstados.Arn
+      DefinitionS3Location: delphi-dia.asl.json
+      DefinitionSubstitutions:
+        TabelaNome: !ImportValue
+          'Fn::Sub': '${Projeto}-tabela'
+        FuncaoColeta: !ImportValue
+          'Fn::Sub': '${Projeto}-funcao-coleta'
+        FuncaoColetaAvaliacoes: !ImportValue
+          'Fn::Sub': '${Projeto}-funcao-coleta-avaliacoes'
+        FuncaoAnalise: !ImportValue
+          'Fn::Sub': '${Projeto}-funcao-analise'
+      LoggingConfiguration:
+        Level: ALL
+        IncludeExecutionData: true
+        Destinations:
+          - CloudWatchLogsLogGroup:
+              LogGroupArn: !GetAtt LogEstados.Arn
+      TracingConfiguration:
+        Enabled: true
+
+  # --------------------------------------------------------------- agendador
+
+  PapelAgenda:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${Projeto}-papel-agenda'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: scheduler.amazonaws.com }
+            Action: 'sts:AssumeRole'
+            Condition:
+              StringEquals:
+                'aws:SourceAccount': !Ref AWS::AccountId
+      Policies:
+        - PolicyName: agenda-minima
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: 'states:StartExecution'
+                Resource: !Ref MaquinaDia
+
+  Agendamento:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub '${Projeto}-diario'
+      Description: Dispara a coleta e a analise de reputacao, uma vez por dia.
+      State: !Ref AgendamentoAtivo
+      ScheduleExpression: !Ref Horario
+      ScheduleExpressionTimezone: !Ref FusoHorario
+      FlexibleTimeWindow: { Mode: 'OFF' }
+      Target:
+        Arn: !Ref MaquinaDia
+        RoleArn: !GetAtt PapelAgenda.Arn
+        Input: '{}'
+        # Como esta na conta de origem. Atencao: 0 tentativas significa que,
+        # se a chamada que INICIA a execucao falhar, o dia fica sem coleta -
+        # o alarme delphi-nao-rodou pega isso, mas so no dia seguinte.
+        # Esta nao e a retentativa de dentro da maquina, que e generosa.
+        RetryPolicy:
+          MaximumEventAgeInSeconds: 86400
+          MaximumRetryAttempts: 0
+
+Outputs:
+
+  MaquinaArn:
+    Value: !Ref MaquinaDia
+    Export: { Name: !Sub '${Projeto}-maquina-arn' }
+
+  MaquinaNome:
+    Value: !GetAtt MaquinaDia.Name
+    Export: { Name: !Sub '${Projeto}-maquina' }
+
+  ParalelismoConfigurado:
+    Description: Informativo. O valor efetivo esta no MaxConcurrency do bloco Map, em delphi-dia.asl.json.
+    Value: !Ref Paralelismo

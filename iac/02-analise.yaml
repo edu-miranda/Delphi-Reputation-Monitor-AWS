@@ -1,0 +1,270 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Delphi 02 - Analise e narracao. A funcao que extrai os assuntos citados e
+  calcula a estatistica de amostra pequena, a funcao que narra o boletim, e o
+  guardrail que protege as chamadas de modelo. Depende da pilha 00.
+
+Parameters:
+
+  Projeto:
+    Type: String
+    Default: delphi
+    AllowedPattern: '[a-z][a-z0-9-]{2,20}'
+
+  Runtime:
+    Type: String
+    Default: python3.15
+    AllowedValues: [python3.12, python3.13, python3.15]
+
+  CriarGuardrail:
+    Type: String
+    Default: 'sim'
+    AllowedValues: ['sim', 'nao']
+    Description: O guardrail so e exercitado quando a camada generativa existe, mas criar junto deixa a protecao pronta.
+
+Conditions:
+  ComGuardrail: !Equals [!Ref CriarGuardrail, 'sim']
+
+Resources:
+
+  # ------------------------------------------------------------------ papel
+
+  PapelAnalise:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${Projeto}-papel-analise'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: 'sts:AssumeRole'
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole'
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AWSXRayDaemonWriteAccess'
+      Policies:
+        - PolicyName: analise-minima
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # O Targeted Sentiment do Comprehend so aceita ingles: o Translate
+              # esta aqui por imposicao da ferramenta, nao por escolha.
+              # O DetectDominantLanguage nao e supervfluo: o codigo chama o
+              # Translate com SourceLanguageCode='auto', e para detectar o
+              # idioma sozinho ele usa o Comprehend EM NOME DE QUEM CHAMOU.
+              # Sem esta permissao a analise falha em toda avaliacao.
+              - Sid: TraduzirEAnalisar
+                Effect: Allow
+                Action:
+                  - 'translate:TranslateText'
+                  - 'comprehend:DetectTargetedSentiment'
+                  - 'comprehend:DetectDominantLanguage'
+                Resource: '*'
+              - Sid: GravarHistorico
+                Effect: Allow
+                Action: 'dynamodb:PutItem'
+                Resource: !ImportValue
+                  'Fn::Sub': '${Projeto}-tabela-arn'
+              - Sid: UsarChaveDoProjeto
+                Effect: Allow
+                Action:
+                  - 'kms:Decrypt'
+                  - 'kms:GenerateDataKey'
+                Resource: !ImportValue
+                  'Fn::Sub': '${Projeto}-chave-arn'
+
+  # ----------------------------------------------------------------- funcao
+
+  # A estrela do cliente da o SENTIMENTO; o Comprehend da so o ASSUNTO.
+  # O Comprehend mede o sentimento grudado na palavra no contexto imediato:
+  # em "uma loja com 22 caixas e so tendo 4 caixas abertos", o substantivo nao
+  # carrega adjetivo e a mencao volta neutra, mesmo numa avaliacao de 1 estrela.
+  FuncaoAnalise:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${Projeto}-analise'
+      Description: Extrai os assuntos citados e calcula a nota ajustada e o piso de satisfacao.
+      Runtime: !Ref Runtime
+      Architectures: [arm64]
+      Handler: lambda_function.lambda_handler
+      Role: !GetAtt PapelAnalise.Arn
+      Timeout: 120
+      MemorySize: 1024
+      TracingConfig: { Mode: Active }
+      Environment:
+        Variables:
+          TABELA: !ImportValue
+            'Fn::Sub': '${Projeto}-tabela'
+      Code: ../codigos/lambdas/delphi-analise/
+
+  LogAnalise:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${Projeto}-analise'
+      RetentionInDays: 30
+
+  # -------------------------------------------------------------- guardrail
+
+  # Segunda camada contra injecao de prompt. A primeira e o proprio desenho:
+  # conteudo externo entra delimitado e com instrucao de nunca ser obedecido.
+  #
+  # O filtro de palavrao fica DESLIGADO de proposito. Avaliacoes negativas reais
+  # dizem "uma porcaria de mercado" e "palhacada!!!!" - com bloqueio na entrada,
+  # a execucao do dia morreria justamente nas avaliacoes que mais importam.
+  # A regra do projeto: a entrada nunca bloqueia, no maximo mascara;
+  # a saida pode bloquear.
+  Guardrail:
+    Type: AWS::Bedrock::Guardrail
+    Condition: ComGuardrail
+    Properties:
+      Name: !Sub '${Projeto}-guarda'
+      Description: Protege as chamadas de modelo contra injecao de prompt e vazamento de dado pessoal.
+      BlockedInputMessaging: Nao posso processar esse conteudo.
+      BlockedOutputsMessaging: Nao posso responder isso.
+      ContentPolicyConfig:
+        FiltersConfig:
+          # Forca alta: e o filtro que importa num sistema que le texto de estranhos.
+          - Type: PROMPT_ATTACK
+            InputStrength: HIGH
+            OutputStrength: NONE
+          - Type: HATE
+            InputStrength: MEDIUM
+            OutputStrength: MEDIUM
+          - Type: INSULTS
+            InputStrength: NONE
+            OutputStrength: MEDIUM
+          - Type: SEXUAL
+            InputStrength: MEDIUM
+            OutputStrength: MEDIUM
+          - Type: VIOLENCE
+            InputStrength: MEDIUM
+            OutputStrength: MEDIUM
+          - Type: MISCONDUCT
+            InputStrength: MEDIUM
+            OutputStrength: MEDIUM
+      SensitiveInformationPolicyConfig:
+        PiiEntitiesConfig:
+          - Type: EMAIL
+            Action: ANONYMIZE
+          - Type: PHONE
+            Action: ANONYMIZE
+          - Type: NAME
+            Action: ANONYMIZE
+          - Type: CREDIT_DEBIT_CARD_NUMBER
+            Action: ANONYMIZE
+        RegexesConfig:
+          # CPF. Mascarado, nao bloqueado: um cliente que cita o proprio CPF
+          # numa reclamacao nao pode derrubar a analise do dia.
+          - Name: cpf
+            Description: Cadastro de pessoa fisica brasileiro.
+            Pattern: '\d{3}\.\d{3}\.\d{3}-\d{2}'
+            Action: ANONYMIZE
+
+  # ------------------------------------------------------------------ audio
+
+  PapelAudio:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${Projeto}-papel-audio'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: 'sts:AssumeRole'
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole'
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AWSXRayDaemonWriteAccess'
+      Policies:
+        - PolicyName: audio-minima
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: NarrarTexto
+                Effect: Allow
+                Action: 'polly:SynthesizeSpeech'
+                Resource: '*'
+              - Sid: GravarBoletim
+                Effect: Allow
+                Action: 's3:PutObject'
+                Resource: !Sub
+                  - '${Arn}/boletim/*'
+                  - Arn: !ImportValue
+                      'Fn::Sub': '${Projeto}-bucket-audio-arn'
+              - Sid: UsarChaveDoProjeto
+                Effect: Allow
+                Action:
+                  - 'kms:GenerateDataKey'
+                  - 'kms:Decrypt'
+                Resource: !ImportValue
+                  'Fn::Sub': '${Projeto}-chave-arn'
+
+  # IMPLEMENTADA, MAS FORA DO FLUXO DIARIO. A maquina de estados nao a chama,
+  # porque ela narra o resumo executivo - e o resumo depende do Bedrock, que
+  # ficou sem cota. A funcao existe, foi testada e grava MP3 no bucket.
+  #
+  # Voz Camila no motor generativo: o neural soa robotico em portugues.
+  # E o Polly le exatamente o que esta escrito - texto sem acento sai com
+  # pronuncia errada, dai a regra de acentuar tudo que o usuario ouve.
+  FuncaoAudio:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${Projeto}-audio'
+      Description: Narra o boletim do dia e grava o MP3 no bucket de audio.
+      Runtime: !Ref Runtime
+      Architectures: [arm64]
+      Handler: lambda_function.lambda_handler
+      Role: !GetAtt PapelAudio.Arn
+      Timeout: 60
+      MemorySize: 512
+      TracingConfig: { Mode: Active }
+      Environment:
+        Variables:
+          BUCKET_AUDIO: !ImportValue
+            'Fn::Sub': '${Projeto}-bucket-audio'
+      Code: ../codigos/lambdas/delphi-audio/
+
+  LogAudio:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${Projeto}-audio'
+      RetentionInDays: 30
+
+  VersaoGuardrail:
+    Type: AWS::Bedrock::GuardrailVersion
+    Condition: ComGuardrail
+    Properties:
+      GuardrailIdentifier: !GetAtt Guardrail.GuardrailId
+      Description: Primeira versao.
+
+Outputs:
+
+  FuncaoAnaliseArn:
+    Value: !GetAtt FuncaoAnalise.Arn
+    Export: { Name: !Sub '${Projeto}-funcao-analise-arn' }
+
+  FuncaoAnaliseNome:
+    Value: !Ref FuncaoAnalise
+    Export: { Name: !Sub '${Projeto}-funcao-analise' }
+
+  FuncaoAudioArn:
+    Value: !GetAtt FuncaoAudio.Arn
+    Export: { Name: !Sub '${Projeto}-funcao-audio-arn' }
+
+  FuncaoAudioNome:
+    Value: !Ref FuncaoAudio
+    Export: { Name: !Sub '${Projeto}-funcao-audio' }
+
+  GuardrailId:
+    Condition: ComGuardrail
+    Value: !GetAtt Guardrail.GuardrailId
+    Export: { Name: !Sub '${Projeto}-guardrail-id' }
+
+  GuardrailVersao:
+    Condition: ComGuardrail
+    Value: !GetAtt VersaoGuardrail.Version
+    Export: { Name: !Sub '${Projeto}-guardrail-versao' }

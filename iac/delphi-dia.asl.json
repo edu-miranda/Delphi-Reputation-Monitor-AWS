@@ -1,0 +1,202 @@
+{
+  "Comment": "Delphi: uma execucao por dia. Le a lista de empresas, escolhe a fonte de cada uma, coleta e analisa. Uma empresa que falha nao derruba as outras.",
+  "StartAt": "LerEmpresas",
+  "States": {
+
+    "LerEmpresas": {
+      "Comment": "Integracao direta com o DynamoDB: nao precisa de Lambda so para ler a configuracao.",
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:dynamodb:query",
+      "Parameters": {
+        "TableName": "${TabelaNome}",
+        "KeyConditionExpression": "termo = :c AND begins_with(data_aspecto, :p)",
+        "ExpressionAttributeValues": {
+          ":c": { "S": "_config" },
+          ":p": { "S": "empresa#" }
+        }
+      },
+      "ResultSelector": { "lista.$": "$.Items" },
+      "Retry": [
+        {
+          "ErrorEquals": ["States.TaskFailed"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Next": "CadaEmpresa"
+    },
+
+    "CadaEmpresa": {
+      "Comment": "As empresas correm em paralelo. O limite de 5 protege a cota da SerpApi.",
+      "Type": "Map",
+      "ItemsPath": "$.lista",
+      "MaxConcurrency": 5,
+      "ItemProcessor": {
+        "ProcessorConfig": { "Mode": "INLINE" },
+        "StartAt": "QualFonte",
+        "States": {
+
+          "QualFonte": {
+            "Comment": "Mercado de bairro vive de avaliacao; empresa grande vive de noticia.",
+            "Type": "Choice",
+            "Choices": [
+              {
+                "Variable": "$.tipo.S",
+                "StringEquals": "avaliacao",
+                "Next": "ColetarAvaliacoes"
+              }
+            ],
+            "Default": "ColetarNoticias"
+          },
+
+          "ColetarAvaliacoes": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::lambda:invoke",
+            "Parameters": {
+              "FunctionName": "${FuncaoColetaAvaliacoes}",
+              "Payload": {
+                "empresa.$": "$.empresa.S",
+                "place_id.$": "$.busca.S"
+              }
+            },
+            "ResultSelector": { "dados.$": "$.Payload" },
+            "OutputPath": "$.dados",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "Lambda.TooManyRequestsException",
+                  "Lambda.ServiceException",
+                  "Lambda.AWSLambdaException",
+                  "Lambda.SdkClientException"
+                ],
+                "IntervalSeconds": 2,
+                "MaxAttempts": 3,
+                "BackoffRate": 2
+              },
+              {
+                "Comment": "A SerpApi cai de vez em quando. Espera e tenta de novo.",
+                "ErrorEquals": ["States.TaskFailed"],
+                "IntervalSeconds": 10,
+                "MaxAttempts": 2,
+                "BackoffRate": 2
+              }
+            ],
+            "Catch": [
+              {
+                "ErrorEquals": ["States.ALL"],
+                "ResultPath": "$.erro",
+                "Next": "EmpresaFalhou"
+              }
+            ],
+            "Next": "Analisar"
+          },
+
+          "ColetarNoticias": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::lambda:invoke",
+            "Parameters": {
+              "FunctionName": "${FuncaoColeta}",
+              "Payload": {
+                "empresa.$": "$.empresa.S",
+                "termo.$": "$.busca.S"
+              }
+            },
+            "ResultSelector": { "dados.$": "$.Payload" },
+            "OutputPath": "$.dados",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "Lambda.TooManyRequestsException",
+                  "Lambda.ServiceException",
+                  "Lambda.AWSLambdaException",
+                  "Lambda.SdkClientException"
+                ],
+                "IntervalSeconds": 2,
+                "MaxAttempts": 3,
+                "BackoffRate": 2
+              },
+              {
+                "ErrorEquals": ["States.TaskFailed"],
+                "IntervalSeconds": 10,
+                "MaxAttempts": 2,
+                "BackoffRate": 2
+              }
+            ],
+            "Catch": [
+              {
+                "ErrorEquals": ["States.ALL"],
+                "ResultPath": "$.erro",
+                "Next": "EmpresaFalhou"
+              }
+            ],
+            "Next": "Analisar"
+          },
+
+          "Analisar": {
+            "Comment": "Recebe a saida inteira do coletor. O Comprehend e o Translate tem limite de taxa, dai o retry mais paciente.",
+            "Type": "Task",
+            "Resource": "arn:aws:states:::lambda:invoke",
+            "Parameters": {
+              "FunctionName": "${FuncaoAnalise}",
+              "Payload.$": "$"
+            },
+            "ResultSelector": { "dados.$": "$.Payload" },
+            "OutputPath": "$.dados",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "Lambda.TooManyRequestsException",
+                  "Lambda.ServiceException",
+                  "Lambda.AWSLambdaException",
+                  "Lambda.SdkClientException"
+                ],
+                "IntervalSeconds": 3,
+                "MaxAttempts": 3,
+                "BackoffRate": 2
+              },
+              {
+                "ErrorEquals": ["States.TaskFailed"],
+                "IntervalSeconds": 15,
+                "MaxAttempts": 2,
+                "BackoffRate": 2
+              }
+            ],
+            "Catch": [
+              {
+                "ErrorEquals": ["States.ALL"],
+                "ResultPath": "$.erro",
+                "Next": "EmpresaFalhou"
+              }
+            ],
+            "Next": "EmpresaPronta"
+          },
+
+          "EmpresaPronta": {
+            "Type": "Pass",
+            "Parameters": {
+              "empresa.$": "$.termo",
+              "data.$": "$.data",
+              "origem.$": "$.origem",
+              "aspectos.$": "$.aspectos",
+              "estado": "ok"
+            },
+            "End": true
+          },
+
+          "EmpresaFalhou": {
+            "Comment": "Guarda o erro e segue. O Map nao aborta por causa de uma empresa.",
+            "Type": "Pass",
+            "Parameters": {
+              "estado": "falhou",
+              "erro.$": "$.erro.Cause"
+            },
+            "End": true
+          }
+        }
+      },
+      "ResultPath": "$.resultado",
+      "End": true
+    }
+  }
+}

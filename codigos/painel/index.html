@@ -1,0 +1,982 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delphi</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* ====================== paleta de Delfos ====================== */
+:root{
+  --fundo:#170d11; --fundo2:#1f1016;
+  --painel:#261420; --painel2:#301a27; --realce:#3a2031;
+  --borda:#45283a; --borda2:#5e3850;
+  --ouro:#c9a227; --ouro2:#ecd79a; --ouro-fraco:#6a5319;
+  --texto:#f4e9de; --texto2:#c0a898; --texto3:#8f7869;
+  --verde:#7cbb9c; --verde-fraco:#2d4a3c;
+  --terra:#dd7f66; --terra-fraco:#562d26;
+  --neutro:#9e8da6;
+  --r:14px;
+  --serif:'Cormorant Garamond', Georgia, serif;
+  --sans:'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+/* sem isso, qualquer display declarado depois vence o atributo hidden */
+[hidden]{display:none!important}
+html{-webkit-text-size-adjust:100%}
+body{
+  font-family:var(--sans); background:var(--fundo); color:var(--texto);
+  line-height:1.55; font-size:15px; min-height:100vh;
+  background-image:
+    radial-gradient(1200px 500px at 12% -10%, #3a1c2c 0%, transparent 60%),
+    radial-gradient(900px 420px at 95% 0%, #2a1520 0%, transparent 55%);
+  background-attachment:fixed;
+}
+h1,h2,h3,.serif{font-family:var(--serif);letter-spacing:.01em}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+a{color:var(--ouro2)}
+.num-tab{font-variant-numeric:tabular-nums}
+
+/* ====================== estrutura ====================== */
+.topo{
+  display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+  padding:16px clamp(16px,3vw,30px);
+  border-bottom:1px solid var(--borda);
+  background:linear-gradient(180deg,#2a1522,#1d1017);
+}
+.marca{font-family:var(--serif);font-size:27px;font-weight:700;color:var(--ouro2);line-height:1.1}
+.marca small{display:block;font-family:var(--sans);font-size:11.5px;font-weight:500;
+  letter-spacing:.16em;text-transform:uppercase;color:var(--texto3)}
+.dir{margin-left:auto;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.quem{font-size:13px;color:var(--texto2)}
+.bt{
+  border:1px solid var(--borda2);background:var(--painel);border-radius:10px;
+  padding:8px 15px;font-size:13.5px;font-weight:600;transition:.18s;
+}
+.bt:hover{border-color:var(--ouro);color:var(--ouro2);background:var(--realce)}
+.bt.cheio{background:linear-gradient(180deg,#c9a227,#a3811b);color:#20120a;border-color:#8f7118}
+.bt.cheio:hover{filter:brightness(1.08);color:#20120a}
+
+/* min-width:0 impede que um filho largo estique a coluna do grid */
+.layout{display:grid;grid-template-columns:252px 1fr;gap:0;align-items:start}
+.layout>*{min-width:0}
+.lateral{
+  border-right:1px solid var(--borda);min-height:calc(100vh - 78px);
+  padding:18px 14px;position:sticky;top:0;background:rgba(27,15,21,.5);
+}
+.conteudo{padding:clamp(18px,3vw,30px);max-width:1180px}
+
+.rotulo{font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;
+  color:var(--texto3);font-weight:600;margin-bottom:7px}
+select{
+  width:100%;font:inherit;font-size:14px;font-weight:600;color:var(--texto);
+  background:var(--painel2);border:1px solid var(--borda2);border-radius:10px;
+  padding:10px 12px;appearance:none;cursor:pointer;
+  background-image:linear-gradient(45deg,transparent 50%,var(--ouro) 50%),
+                   linear-gradient(135deg,var(--ouro) 50%,transparent 50%);
+  background-position:calc(100% - 18px) 19px, calc(100% - 13px) 19px;
+  background-size:5px 5px,5px 5px;background-repeat:no-repeat;
+}
+select:focus-visible{outline:2px solid var(--ouro);outline-offset:2px}
+option{background:#261420;color:var(--texto)}
+
+.menu{display:flex;flex-direction:column;gap:3px;margin-top:22px}
+.menu button{
+  display:flex;align-items:center;gap:10px;width:100%;text-align:left;
+  padding:10px 12px;border-radius:9px;font-size:14px;font-weight:500;
+  color:var(--texto2);border-left:3px solid transparent;transition:.16s;
+}
+.menu button:hover{background:var(--painel2);color:var(--texto)}
+.menu button[aria-current="true"]{
+  background:linear-gradient(90deg,var(--realce),transparent);
+  border-left-color:var(--ouro);color:var(--ouro2);font-weight:600;
+}
+.menu .ic{width:17px;flex:none;opacity:.85}
+.menu .pino{margin-left:auto;font-size:11px;font-weight:700;color:var(--texto3);
+  background:var(--painel2);border:1px solid var(--borda);border-radius:20px;padding:1px 8px}
+
+.resumo-lat{margin-top:24px;padding-top:18px;border-top:1px solid var(--borda)}
+.resumo-lat div{display:flex;justify-content:space-between;gap:8px;
+  font-size:12.5px;padding:4px 0;color:var(--texto2)}
+.resumo-lat b{color:var(--texto);font-variant-numeric:tabular-nums}
+
+/* ====================== cartões ====================== */
+.card{
+  background:linear-gradient(180deg,var(--painel),#21121c);
+  border:1px solid var(--borda);border-radius:var(--r);
+  padding:clamp(15px,2.2vw,22px);margin-bottom:16px;
+}
+.card>h3{font-size:20px;font-weight:600;color:var(--ouro2);margin-bottom:3px}
+.sub{font-size:13px;color:var(--texto2);margin-bottom:14px}
+.g2{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:16px}
+.g2>.card{margin:0}
+
+.cabeca{display:flex;align-items:center;gap:13px;flex-wrap:wrap;margin-bottom:20px}
+.cabeca h2{font-size:clamp(26px,4.5vw,36px);font-weight:700;color:var(--texto)}
+.selo{
+  font-size:10.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;
+  padding:4px 11px;border-radius:20px;border:1px solid;
+}
+.s-alta{color:var(--verde);border-color:var(--verde-fraco);background:#1d3329}
+.s-media{color:var(--ouro2);border-color:var(--ouro-fraco);background:#332a12}
+.s-baixa{color:var(--terra);border-color:var(--terra-fraco);background:#3a211c}
+.s-noticia{color:var(--neutro);border-color:#4a3c52;background:#2c2333}
+.data{margin-left:auto;font-size:13px;color:var(--texto3);font-variant-numeric:tabular-nums}
+
+.aviso{
+  border-left:3px solid var(--ouro);background:var(--painel2);
+  border-radius:0 12px 12px 0;padding:14px 18px;margin-bottom:16px;font-size:14px;
+}
+.aviso.alerta{border-left-color:var(--terra)}
+.aviso b{color:var(--ouro2)}
+.aviso.alerta b{color:var(--terra)}
+
+/* ====================== números grandes ====================== */
+.heroi{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:16px;margin-bottom:16px}
+.cx{
+  background:linear-gradient(180deg,var(--painel),#21121c);
+  border:1px solid var(--borda);border-radius:var(--r);padding:18px 20px;position:relative;overflow:hidden;
+}
+.cx::after{content:'';position:absolute;inset:0 auto 0 0;width:3px;background:var(--ouro);opacity:.55}
+.cx.ok::after{background:var(--verde)}
+.cx.mau::after{background:var(--terra)}
+.cx .k{font-size:10.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--texto3);font-weight:600}
+.cx .v{font-family:var(--serif);font-size:clamp(38px,6vw,50px);font-weight:700;line-height:1.08;
+  margin:4px 0 2px;font-variant-numeric:tabular-nums}
+.cx.ok .v{color:var(--verde)}
+.cx.mau .v{color:var(--terra)}
+.cx .d{font-size:12.5px;color:var(--texto2)}
+
+/* ====================== escala da nota ====================== */
+/* as etiquetas saem para os lados: a margem evita rolagem lateral no celular */
+.escala{position:relative;height:104px;margin:18px 40px 4px}
+.trilho{position:absolute;left:0;right:0;top:16px;height:7px;border-radius:5px;
+  background:linear-gradient(90deg,#5a2b24,#6a5319 48%,#2d4a3c)}
+.marca-e{position:absolute;top:0;transform:translateX(-50%);text-align:center;width:2px}
+.marca-e i{display:block;width:13px;height:13px;margin:13px auto 0;border-radius:50%;
+  border:2px solid var(--fundo);background:var(--texto3);position:relative;z-index:2}
+.marca-e.forte i{width:19px;height:19px;margin-top:10px;background:var(--ouro);
+  box-shadow:0 0 0 4px rgba(201,162,39,.2)}
+/* quatro marcas podem cair quase no mesmo ponto: cada etiqueta desce um degrau */
+.marca-e span{position:absolute;left:50%;transform:translateX(-50%);
+  top:calc(32px + var(--degrau,0)*19px);
+  font-size:10.5px;color:var(--texto2);white-space:nowrap;
+  font-variant-numeric:tabular-nums;padding:1px 5px;border-radius:5px;
+  background:var(--painel);border:1px solid var(--borda)}
+.marca-e span::before{content:'';position:absolute;left:50%;bottom:100%;
+  height:calc(var(--degrau,0)*19px + 5px);width:1px;
+  background:var(--borda2);transform:translateX(-50%)}
+.marca-e.forte span{color:var(--ouro2);font-weight:600;border-color:var(--ouro-fraco)}
+.pontas{display:flex;justify-content:space-between;font-size:11px;color:var(--texto3);margin:0 40px}
+
+/* ====================== rosca ====================== */
+.rosca{display:flex;align-items:center;gap:22px;flex-wrap:wrap}
+.rosca svg{width:168px;height:168px;flex:none}
+.rosca circle.arco{transition:stroke-dasharray .9s cubic-bezier(.2,.7,.3,1)}
+.centro{font-family:var(--serif);font-weight:700;fill:var(--texto);font-size:30px;
+  text-anchor:middle;dominant-baseline:central}
+.centro.sub{font-family:var(--sans);font-size:9px;font-weight:600;fill:var(--texto3);
+  letter-spacing:.14em}
+.legenda{display:flex;flex-direction:column;gap:9px;min-width:150px;flex:1}
+.legenda div{display:flex;align-items:center;gap:9px;font-size:13.5px}
+.legenda i{width:11px;height:11px;border-radius:3px;flex:none}
+.legenda b{margin-left:auto;font-variant-numeric:tabular-nums}
+.legenda small{color:var(--texto3);font-variant-numeric:tabular-nums;min-width:40px;text-align:right}
+
+/* ====================== barras ====================== */
+.est{display:grid;grid-template-columns:46px 1fr 66px;align-items:center;gap:11px;margin:7px 0}
+.est.largo{grid-template-columns:minmax(0,124px) 1fr 44px}
+.est .lab{font-size:13px;color:var(--texto2);font-variant-numeric:tabular-nums;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pista{height:13px;background:var(--fundo2);border-radius:7px;overflow:hidden;border:1px solid var(--borda)}
+.ench{display:block;height:100%;width:0;border-radius:7px;background:var(--neutro);
+  transition:width .9s cubic-bezier(.2,.7,.3,1)}
+.ench.bom{background:linear-gradient(90deg,#4d7f67,var(--verde))}
+.ench.ruim{background:linear-gradient(90deg,#8d4536,var(--terra))}
+.est .qtd{font-size:13px;font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
+.est .qtd small{color:var(--texto3);font-weight:500}
+
+/* ====================== faixa de confiança ====================== */
+.faixa{position:relative;height:40px;margin:22px 40px 6px}
+.faixa .base{position:absolute;left:0;right:0;top:13px;height:11px;border-radius:6px;
+  background:var(--fundo2);border:1px solid var(--borda)}
+.faixa .banda{position:absolute;top:13px;height:11px;width:0;border-radius:6px;
+  background:linear-gradient(90deg,rgba(124,187,156,.35),rgba(124,187,156,.8));
+  transition:width .9s cubic-bezier(.2,.7,.3,1)}
+.faixa .pino2{position:absolute;top:7px;width:3px;height:23px;background:var(--ouro);
+  border-radius:2px;transform:translateX(-50%)}
+.faixa .et{position:absolute;top:30px;font-size:10.5px;color:var(--texto2);
+  transform:translateX(-50%);white-space:nowrap;font-variant-numeric:tabular-nums}
+
+/* ====================== aspectos divergentes ====================== */
+.asp-leg{display:grid;grid-template-columns:118px 1fr 52px;gap:10px;
+  font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--texto3);
+  font-weight:600;margin-bottom:8px}
+.asp-leg .m{display:flex;justify-content:space-between}
+.asp-l{
+  display:grid;grid-template-columns:118px 1fr 52px;gap:10px;align-items:center;
+  width:100%;text-align:left;padding:5px 0;border-radius:8px;transition:.15s;
+}
+.asp-l:hover{background:var(--painel2)}
+.asp-l[aria-expanded="true"]{background:var(--realce)}
+.asp-nome{font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.asp-tipo{display:block;font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;
+  color:var(--texto3);font-weight:500}
+.par{display:grid;grid-template-columns:1fr 1px 1fr;align-items:center;gap:0;height:17px}
+.par .lado{display:flex;height:11px}
+.par .lado.e{justify-content:flex-end}
+.par .eixo{background:var(--borda2);height:17px}
+.par .bn,.par .bp{width:0;border-radius:4px;transition:width .9s cubic-bezier(.2,.7,.3,1)}
+.par .bn{background:linear-gradient(270deg,#8d4536,var(--terra))}
+.par .bp{background:linear-gradient(90deg,#4d7f67,var(--verde))}
+.asp-v{font-size:13px;font-weight:700;text-align:right;font-variant-numeric:tabular-nums}
+.asp-v.n{color:var(--terra)} .asp-v.p{color:var(--verde)}
+.asp-det{padding:4px 0 14px 118px;display:flex;flex-direction:column;gap:8px}
+.asp-det blockquote{
+  font-size:13px;color:var(--texto2);border-left:2px solid var(--borda2);
+  padding:5px 0 5px 12px;font-style:italic;
+}
+.asp-det blockquote b{font-style:normal;color:var(--texto3);font-size:11px;
+  display:block;margin-bottom:2px;letter-spacing:.04em}
+@media(max-width:620px){
+  .asp-leg,.asp-l{grid-template-columns:92px 1fr 42px}
+  .asp-det{padding-left:0}
+}
+
+/* ====================== linha do tempo ====================== */
+.linha-cx{overflow-x:auto}
+.linha-cx svg{display:block;min-width:460px;width:100%;height:190px}
+.lt-grade{stroke:var(--borda);stroke-width:1}
+.lt-area{fill:url(#gOuro)}
+.lt-l{fill:none;stroke:var(--ouro);stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
+.lt-p{fill:var(--ouro2);stroke:var(--fundo);stroke-width:2}
+.lt-t{fill:var(--texto3);font-size:10.5px;font-family:var(--sans)}
+
+/* ====================== lista de itens ====================== */
+.filtros{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:14px;align-items:center}
+.chip{
+  border:1px solid var(--borda2);background:var(--painel2);border-radius:20px;
+  padding:5px 13px;font-size:12.5px;font-weight:600;color:var(--texto2);transition:.15s;
+}
+.chip:hover{border-color:var(--ouro);color:var(--ouro2)}
+.chip[aria-pressed="true"]{background:var(--ouro);color:#20120a;border-color:var(--ouro)}
+.busca{
+  flex:1;min-width:170px;font:inherit;font-size:13.5px;color:var(--texto);
+  background:var(--painel2);border:1px solid var(--borda2);border-radius:20px;padding:6px 15px;
+}
+.busca::placeholder{color:var(--texto3)}
+.busca:focus-visible{outline:2px solid var(--ouro);outline-offset:1px}
+
+.item{
+  border:1px solid var(--borda);border-radius:12px;padding:14px 16px;margin-bottom:10px;
+  background:linear-gradient(180deg,var(--painel),#21121c);transition:.18s;
+}
+.item.visto{opacity:.62}
+.item.resolvido{border-color:var(--verde-fraco);background:linear-gradient(180deg,#1f2e27,#1a2220)}
+.item-topo{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:7px}
+.estrelinhas{font-size:14px;letter-spacing:1px;color:var(--ouro)}
+.estrelinhas .off{color:var(--borda2)}
+.item-fonte{font-size:11.5px;color:var(--texto3)}
+.item p{font-size:14px;color:var(--texto)}
+.item .acoes{display:flex;gap:7px;margin-left:auto}
+.mini{
+  border:1px solid var(--borda2);border-radius:18px;padding:3px 11px;
+  font-size:11.5px;font-weight:600;color:var(--texto3);transition:.15s;
+}
+.mini:hover{border-color:var(--ouro);color:var(--ouro2)}
+.mini[aria-pressed="true"]{background:var(--verde-fraco);border-color:var(--verde);color:var(--verde)}
+.mini.v[aria-pressed="true"]{background:var(--realce);border-color:var(--ouro);color:var(--ouro2)}
+
+/* ====================== áudio ====================== */
+.player{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:6px 0 4px}
+.player audio{flex:1;min-width:230px;height:40px}
+details.texto{margin-top:12px;border-top:1px solid var(--borda);padding-top:12px}
+details.texto summary{cursor:pointer;font-size:13.5px;color:var(--ouro2);font-weight:600}
+details.texto p{margin-top:9px;font-size:14px;color:var(--texto2)}
+
+/* ====================== telas ====================== */
+.centro-tela{min-height:100vh;display:grid;place-items:center;padding:28px;text-align:center}
+.caixa-login{max-width:400px}
+.caixa-login .marca{font-size:46px;margin-bottom:6px}
+.caixa-login p{color:var(--texto2);margin:14px 0 24px;font-size:14.5px}
+.vazio{color:var(--texto3);font-size:14px;padding:26px 0;text-align:center}
+.girar{width:30px;height:30px;border:3px solid var(--borda2);border-top-color:var(--ouro);
+  border-radius:50%;animation:gira .8s linear infinite;margin:0 auto 14px}
+@keyframes gira{to{transform:rotate(360deg)}}
+
+@media(max-width:860px){
+  .layout{grid-template-columns:1fr}
+  .lateral{position:static;min-height:0;border-right:0;border-bottom:1px solid var(--borda)}
+  .menu{flex-direction:row;overflow-x:auto;gap:6px;padding-bottom:4px}
+  .menu button{border-left:0;border-bottom:3px solid transparent;white-space:nowrap;padding:9px 12px}
+  .menu button[aria-current="true"]{border-left:0;border-bottom-color:var(--ouro);
+    background:var(--realce)}
+  .menu .ic,.menu .pino{display:none}
+  .resumo-lat{display:none}
+}
+@media(prefers-reduced-motion:reduce){
+  *{transition:none!important;animation:none!important}
+}
+</style>
+</head>
+<body>
+
+<section id="telaLogin" class="centro-tela" hidden>
+  <div class="caixa-login">
+    <div class="marca">Delphi<small id="tLoginSub">monitor de reputação</small></div>
+    <p id="tLoginTxt">Painel interno. Entre com a conta autorizada.</p>
+    <button class="bt cheio" id="btEntrar">Entrar</button>
+  </div>
+</section>
+
+<section id="telaCarregando" class="centro-tela" hidden>
+  <div><div class="girar"></div><p class="sub" id="tCarregando">Consultando o oráculo…</p></div>
+</section>
+
+<section id="telaPainel" hidden>
+  <header class="topo">
+    <div class="marca">Delphi<small id="tSub">monitor de reputação</small></div>
+    <div class="dir">
+      <span class="quem" id="quem"></span>
+      <button class="bt" id="btSair">Sair</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="lateral">
+      <div class="rotulo" id="tEmpresa">Empresa</div>
+      <select id="selEmpresa" aria-label="Empresa"></select>
+      <nav class="menu" id="menu"></nav>
+      <div class="resumo-lat" id="resumoLat"></div>
+    </aside>
+    <main class="conteudo" id="conteudo"></main>
+  </div>
+</section>
+
+<script>
+/* ============ configuração ============ */
+// Preencha com as saidas DominioCognito e ClienteId da pilha 04-painel.
+const CFG = {
+  dominio:  'https://SEU-DOMINIO.auth.us-east-1.amazoncognito.com',
+  cliente:  'SEU-CLIENT-ID',
+  api:      '/api/painel'
+};
+const REDIR = location.origin + '/';
+
+/* ============ PKCE ============ */
+const b64 = b => btoa(String.fromCharCode(...b))
+  .replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');
+const aleatorio = n => { const a = new Uint8Array(n); crypto.getRandomValues(a); return b64(a); };
+async function desafio(v){
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(v));
+  return b64(new Uint8Array(d));
+}
+const guarda = (k,v) => { try { sessionStorage.setItem(k,v); } catch(e){} };
+const le     = k     => { try { return sessionStorage.getItem(k); } catch(e){ return null; } };
+const apaga  = k     => { try { sessionStorage.removeItem(k); } catch(e){} };
+
+async function entrar(){
+  const v = aleatorio(48);
+  guarda('pkce', v);
+  const c = await desafio(v);
+  const p = new URLSearchParams({
+    response_type:'code', client_id:CFG.cliente, redirect_uri:REDIR,
+    scope:'openid email', code_challenge:c, code_challenge_method:'S256'
+  });
+  location.href = CFG.dominio + '/oauth2/authorize?' + p;
+}
+
+async function trocarCodigo(code){
+  const v = le('pkce');
+  const r = await fetch(CFG.dominio + '/oauth2/token', {
+    method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams({ grant_type:'authorization_code', client_id:CFG.cliente,
+      code, redirect_uri:REDIR, code_verifier:v })
+  });
+  if (!r.ok) throw new Error('troca de codigo falhou');
+  const t = await r.json();
+  apaga('pkce');
+  // O autorizador do API Gateway valida o ID token: e nele que o Client ID vai no campo aud.
+  guarda('token', t.id_token);
+  return t.id_token;
+}
+const dono   = t => { try { return JSON.parse(atob(t.split('.')[1])).email || ''; } catch(e){ return ''; } };
+const valido = t => { try { return JSON.parse(atob(t.split('.')[1])).exp*1000 > Date.now(); } catch(e){ return false; } };
+
+/* ============ idioma ============ */
+// Tudo que a tela escreve nasce aqui, em portugues. O Translate faz o resto.
+const S = {
+  sub:'monitor de reputação', sair:'Sair', empresa:'Empresa',
+  carregando:'Consultando o oráculo…',
+  loginTxt:'Painel interno. Entre com a conta autorizada.',
+  mVisao:'Visão geral', mItens:'Avaliações', mNoticias:'Notícias',
+  mAudio:'Ouvir resumo', mHist:'Histórico',
+  confAlta:'Confiança alta', confMedia:'Confiança média', confBaixa:'Confiança baixa',
+  soNoticia:'Só notícias',
+  notaExibida:'Nota exibida', satisfacao:'Satisfação sustentada',
+  positivas:'Positivas', negativas:'Negativas', neutras:'neutras',
+  avaliacoes:'avaliações', de:'de',
+  crua:'crua', ajustada:'ajustada', setor:'média do setor', google:'Google',
+  tEscala:'Como a nota foi calculada',
+  dEscala:'A nota crua é a média simples da amostra. Com poucas avaliações ela é puxada na direção da média do setor, porque uma amostra pequena erra muito. Quanto mais avaliações, menos a correção pesa.',
+  tRosca:'Como os clientes se dividem',
+  dRosca:'Cada avaliação entra por sua estrela: 4 e 5 contam como positiva, 1 e 2 como negativa, 3 como neutra.',
+  tEstrelas:'Distribuição das notas',
+  dEstrelas:'Quantos clientes deram cada nota.',
+  tFaixa:'O que a amostra garante',
+  dFaixa:'A barra clara é a satisfação que a amostra mostra. A faixa colorida é o piso que ela sustenta com 95% de confiança. Amostra pequena, faixa larga.',
+  piso:'piso', aparente:'aparente',
+  tAspectos:'Assuntos citados pelos clientes',
+  dAspectos:'Negativo à esquerda, positivo à direita. O número é quantos clientes distintos falaram daquilo. Clique para ler as frases.',
+  reclama:'reclamam', elogia:'elogiam',
+  tHist:'Nota ao longo dos dias',
+  dHist:'Cada ponto é uma coleta.',
+  semHist:'Ainda não há dias suficientes para desenhar a linha. Volte depois da próxima coleta.',
+  tAudio:'Boletim do dia', dAudio:'Resumo executivo narrado.',
+  lerEmVez:'Ler em vez de ouvir',
+  semAudio:'O boletim ainda não foi gerado para este dia.',
+  tItens:'O que foi publicado',
+  dItens:'Marque o que já foi lido ou resolvido. A marcação fica salva.',
+  todos:'Todos', naoVistos:'Não vistos', vistosF:'Vistos', resolvidosF:'Resolvidos',
+  buscar:'Buscar no texto…', visto:'Visto', resolvido:'Resolvido',
+  nenhumItem:'Nenhum item com esses filtros.',
+  semTexto:'(avaliação sem texto)',
+  tNoticias:'Notícias únicas', dNoticias:'depois de remover repetidas',
+  tColetadas:'Coletadas', tRepetidas:'Repetidas', tUnicas:'Únicas',
+  tVeiculos:'Veículos que publicaram', veiculosN:'veículos distintos',
+  dVeiculos:'Um mesmo release costuma sair em vários sites. A contagem mostra o alcance real.',
+  tAspectosN:'Assuntos citados nas notícias',
+  dAspectosN:'Negativo à esquerda, positivo à direita. O número é em quantas notícias distintas o assunto apareceu. Clique para ler os trechos.',
+  tAssuntos:'Assuntos citados', dAssuntos:'extraídos do texto',
+  avisoNoticia:'Esta empresa é monitorada por notícias. Empresas grandes não têm avaliação de cliente útil no mapa: a nota que existe fala do prédio do escritório, não do produto.',
+  avisoBaixa:'Dados insuficientes para estatística. Com esse volume qualquer média seria ruído, então o painel mostra as avaliações na íntegra em vez de inventar um indicador.',
+  avisoMedia:'Amostra pequena. Dá para apontar tendência, não para afirmar. A nota exibida é corrigida pela média do setor e a satisfação vem com o piso que a amostra sustenta.',
+  semColeta:'Nenhuma coleta registrada para esta empresa ainda.',
+  totalGoogle:'avaliações no total', hoje:'na janela de hoje',
+  erroApi:'Não foi possível carregar os dados.',
+};
+let DIC = { textos:{}, rotulos:{} };
+const T = s => DIC.textos[s] || s;
+const R = s => DIC.rotulos[s] || s;
+const IDIOMA = (navigator.language || 'pt').slice(0,2).toLowerCase();
+
+/* ============ formatação ============ */
+const n2  = v => Number(v||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+const n0  = v => Number(v||0).toLocaleString('pt-BR');
+const pc  = v => Math.round(Number(v||0)*100) + '%';
+const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const dataBr = d => d ? d.split('-').reverse().join('/') : '';
+// O nome bonito vem da configuração no DynamoDB; isto aqui é só o plano B.
+const nome = d => d.nome || String(d.empresa || d)
+  .replace(/-/g,' ').replace(/\b\w/g, c => c.toUpperCase());
+
+/* ============ estado ============ */
+const EST = { tok:null, dados:[], i:0, secao:'visao', estrela:0, marca:'todos', busca:'' };
+const atual = () => EST.dados[EST.i] || {};
+const modo  = n => n < 10 ? 'baixa' : n < 50 ? 'media' : 'alta';
+
+/* ============ peças de gráfico ============ */
+function rosca(partes, rotuloCentro, valorCentro){
+  const raio = 62, grossura = 22, C = 2*Math.PI*raio;
+  const tot = partes.reduce((s,p)=>s+p.v,0) || 1;
+  let off = 0;
+  const arcos = partes.filter(p=>p.v>0).map(p => {
+    const comp = C * p.v / tot;
+    const el = `<circle class="arco" r="${raio}" cx="0" cy="0" fill="none"
+      stroke="${p.cor}" stroke-width="${grossura}" stroke-linecap="butt"
+      style="stroke-dasharray:0 ${C.toFixed(1)}" data-dash="${comp.toFixed(1)} ${(C-comp).toFixed(1)}"
+      stroke-dashoffset="${(-off).toFixed(1)}" transform="rotate(-90)"></circle>`;
+    off += comp; return el;
+  }).join('');
+  const leg = partes.map(p => `<div><i style="background:${p.cor}"></i>${esc(p.nome)}
+      <small>${tot?Math.round(p.v/tot*100):0}%</small><b>${n0(p.v)}</b></div>`).join('');
+  return `<div class="rosca">
+    <svg viewBox="-85 -85 170 170" role="img" aria-label="${esc(rotuloCentro)}">
+      <circle r="${raio}" cx="0" cy="0" fill="none" stroke="var(--fundo2)" stroke-width="${grossura}"></circle>
+      ${arcos}
+      <text class="centro" y="-6">${esc(valorCentro)}</text>
+      <text class="centro sub" y="16">${esc(rotuloCentro.toUpperCase())}</text>
+    </svg>
+    <div class="legenda">${leg}</div></div>`;
+}
+
+const cardRosca = (titulo, sub, partes, rot, val) =>
+  `<div class="card"><h3>${esc(titulo)}</h3><p class="sub">${esc(sub)}</p>
+   ${rosca(partes, rot, val)}</div>`;
+
+const sentimento = h => [
+  {nome:T(S.positivas), v:Number(h.positivas||0), cor:'#7cbb9c'},
+  {nome:T(S.neutras),   v:Number(h.neutras||0),   cor:'#9e8da6'},
+  {nome:T(S.negativas), v:Number(h.negativas||0), cor:'#dd7f66'}
+];
+
+function escalaNota(h){
+  const pos = v => Math.max(0, Math.min(100, (Number(v||0)-1)/4*100));
+  const pts = [
+    {v:h.nota_crua,      t:T(S.crua),     forte:false},
+    {v:h.nota_ajustada,  t:T(S.ajustada), forte:true},
+    {v:4.2,              t:T(S.setor),    forte:false},
+  ];
+  if (Number(h.nota_google)) pts.push({v:h.nota_google, t:T(S.google), forte:false});
+  // As quatro marcas caem quase no mesmo ponto: cada etiqueta desce um degrau.
+  pts.sort((a,b) => Number(a.v) - Number(b.v));
+  const marcas = pts.map((p,i) => `<div class="marca-e ${p.forte?'forte':''}"
+      style="left:${pos(p.v)}%;--degrau:${i}">
+      <i></i><span>${esc(p.t)} ${n2(p.v)}</span></div>`).join('');
+  return `<div class="card"><h3>${esc(T(S.tEscala))}</h3>
+    <p class="sub">${esc(T(S.dEscala))}</p>
+    <div class="escala"><div class="trilho"></div>${marcas}</div>
+    <div class="pontas"><span>1,00</span><span>5,00</span></div></div>`;
+}
+
+function faixaConfianca(h, n){
+  const ap = n ? Number(h.positivas||0)/n : 0, pi = Number(h.piso_confianca||0);
+  return `<div class="card"><h3>${esc(T(S.tFaixa))}</h3>
+    <p class="sub">${esc(T(S.dFaixa))}</p>
+    <div class="faixa">
+      <div class="base"></div>
+      <div class="banda" data-w="${(pi*100).toFixed(1)}%"></div>
+      <div class="pino2" style="left:${(ap*100).toFixed(1)}%"></div>
+      <div class="et" style="left:${(pi*100).toFixed(1)}%">${pc(pi)} · ${esc(T(S.piso))}</div>
+      <div class="et" style="left:${(ap*100).toFixed(1)}%;top:-14px">${pc(ap)} · ${esc(T(S.aparente))}</div>
+    </div>
+    <div class="pontas"><span>0%</span><span>100%</span></div></div>`;
+}
+
+function barrasEstrelas(est, total){
+  const linhas = [5,4,3,2,1].map(k => {
+    const q = Number(est?.[k] ?? est?.[String(k)] ?? 0);
+    const w = total ? (q/total*100) : 0;
+    const cls = k >= 4 ? 'bom' : k <= 2 ? 'ruim' : '';
+    return `<div class="est"><span class="lab">${k} ★</span>
+      <span class="pista"><span class="ench ${cls}" data-w="${w.toFixed(1)}%"></span></span>
+      <span class="qtd">${q} <small>${Math.round(w)}%</small></span></div>`;
+  }).join('');
+  return `<div class="card"><h3>${esc(T(S.tEstrelas))}</h3>
+    <p class="sub">${esc(T(S.dEstrelas))}</p>${linhas}</div>`;
+}
+
+function aspectosDivergentes(aspectos, titulo, sub){
+  const lista = (aspectos||[])
+    .map(a => ({...a, neg:Number(a.negativo||0), pos:Number(a.positivo||0)}))
+    .filter(a => a.neg || a.pos)
+    .sort((a,b) => (b.neg - b.pos) - (a.neg - a.pos))
+    .slice(0, 12);
+  if (!lista.length) return '';
+  const teto = Math.max(1, ...lista.map(a => Math.max(a.neg, a.pos)));
+
+  const linhas = lista.map((a,i) => {
+    const forte = a.neg >= a.pos;
+    const ex = (a.exemplos||[]).map(e => `<blockquote>
+        <b>${'★'.repeat(Number(e.nota)||0) || '—'}</b>${esc(e.texto)}</blockquote>`).join('');
+    return `<button class="asp-l" data-asp="${i}" aria-expanded="false">
+        <span class="asp-nome">${esc(R(a.aspecto))}<span class="asp-tipo">${esc(a.tipo||'')}</span></span>
+        <span class="par">
+          <span class="lado e"><span class="bn" data-w="${(a.neg/teto*100).toFixed(1)}%"></span></span>
+          <span class="eixo"></span>
+          <span class="lado"><span class="bp" data-w="${(a.pos/teto*100).toFixed(1)}%"></span></span>
+        </span>
+        <span class="asp-v ${forte?'n':'p'}">${forte ? '−'+a.neg : '+'+a.pos}</span>
+      </button>
+      <div class="asp-det" id="det${i}" hidden>${ex || '<blockquote>—</blockquote>'}</div>`;
+  }).join('');
+
+  return `<div class="card"><h3>${esc(titulo || T(S.tAspectos))}</h3>
+    <p class="sub">${esc(sub || T(S.dAspectos))}</p>
+    <div class="asp-leg"><span></span>
+      <span class="m"><span>← ${esc(T(S.reclama))}</span><span>${esc(T(S.elogia))} →</span></span>
+      <span></span></div>
+    ${linhas}</div>`;
+}
+
+function linhaTempo(historico){
+  const pts = (historico||[]).slice().reverse()
+    .map(d => ({x:d.data, y:Number(d.nota_ajustada ?? d.noticias ?? 0)}))
+    .filter(p => p.y > 0);
+  if (pts.length < 2) {
+    return `<div class="card"><h3>${esc(T(S.tHist))}</h3>
+      <p class="vazio">${esc(T(S.semHist))}</p></div>`;
+  }
+  const W = 620, H = 175, ml = 36, mb = 26, mt = 14, mr = 12;
+  const ys = pts.map(p=>p.y);
+  const lo = Math.min(...ys), hi = Math.max(...ys);
+  const pad = (hi-lo) || 1;
+  const y0 = Math.max(0, lo - pad*0.25), y1 = hi + pad*0.25;
+  const px = i => ml + i*(W-ml-mr)/(pts.length-1);
+  const py = v => mt + (1-(v-y0)/(y1-y0))*(H-mt-mb);
+
+  const d = pts.map((p,i) => `${i?'L':'M'}${px(i).toFixed(1)} ${py(p.y).toFixed(1)}`).join(' ');
+  const area = `${d} L${px(pts.length-1).toFixed(1)} ${H-mb} L${ml} ${H-mb} Z`;
+  const grade = [0,.5,1].map(k => {
+    const v = y0 + (y1-y0)*k, y = py(v);
+    return `<line class="lt-grade" x1="${ml}" x2="${W-mr}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}"></line>
+      <text class="lt-t" x="2" y="${(y+3.5).toFixed(1)}">${n2(v)}</text>`;
+  }).join('');
+  const bolas = pts.map((p,i) => `<circle class="lt-p" cx="${px(i).toFixed(1)}" cy="${py(p.y).toFixed(1)}" r="4">
+      <title>${esc(dataBr(p.x))} · ${n2(p.y)}</title></circle>`).join('');
+  const passo = Math.ceil(pts.length/6);
+  const datas = pts.map((p,i) => i % passo ? '' :
+    `<text class="lt-t" x="${px(i).toFixed(1)}" y="${H-7}" text-anchor="middle">${esc(p.x.slice(8)+'/'+p.x.slice(5,7))}</text>`).join('');
+
+  return `<div class="card"><h3>${esc(T(S.tHist))}</h3>
+    <p class="sub">${esc(T(S.dHist))}</p>
+    <div class="linha-cx"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+      <defs><linearGradient id="gOuro" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#c9a227" stop-opacity=".30"></stop>
+        <stop offset="100%" stop-color="#c9a227" stop-opacity="0"></stop>
+      </linearGradient></defs>
+      ${grade}<path class="lt-area" d="${area}"></path>
+      <path class="lt-l" d="${d}"></path>${bolas}${datas}
+    </svg></div></div>`;
+}
+
+/* ============ seções ============ */
+function secaoVisao(d){
+  const h = d.hoje;
+  if (!h) return `<p class="vazio">${esc(T(S.semColeta))}</p>`;
+  return h.origem === 'avaliacao' ? visaoAvaliacao(d) : visaoNoticia(d);
+}
+
+function visaoAvaliacao(d){
+  const h = d.hoje, n = Number(h.avaliacoes||0), m = modo(n);
+  if (m === 'baixa') {
+    return `<div class="aviso alerta"><b>${n} ${esc(T(S.avaliacoes))}.</b> ${esc(T(S.avisoBaixa))}</div>
+      ${barrasEstrelas(h.estrelas, n)}
+      ${cardRosca(T(S.tRosca), T(S.dRosca), sentimento(h), T(S.avaliacoes), String(n))}
+      ${aspectosDivergentes(d.aspectos)}`;
+  }
+  const ressalva = m === 'media'
+    ? `<div class="aviso alerta"><b>${n} ${esc(T(S.avaliacoes))}.</b> ${esc(T(S.avisoMedia))}</div>` : '';
+  const ap = n ? Number(h.positivas||0)/n : 0;
+
+  return `${ressalva}
+    <div class="heroi">
+      <div class="cx"><div class="k">${esc(T(S.notaExibida))}</div>
+        <div class="v num-tab" data-num="${Number(h.nota_ajustada||0)}" data-dec="2">0,00</div>
+        <div class="d">${esc(T(S.crua))} ${n2(h.nota_crua)} · ${esc(T(S.google))} ${n2(h.nota_google)}</div></div>
+      <div class="cx ok"><div class="k">${esc(T(S.positivas))}</div>
+        <div class="v num-tab" data-num="${Number(h.positivas||0)}" data-dec="0">0</div>
+        <div class="d">${esc(T(S.de))} ${n} ${esc(T(S.avaliacoes))}</div></div>
+      <div class="cx mau"><div class="k">${esc(T(S.negativas))}</div>
+        <div class="v num-tab" data-num="${Number(h.negativas||0)}" data-dec="0">0</div>
+        <div class="d">${Number(h.neutras||0)} ${esc(T(S.neutras))}</div></div>
+      <div class="cx"><div class="k">${esc(T(S.satisfacao))}</div>
+        <div class="v num-tab" data-num="${Math.round(Number(h.piso_confianca||0)*100)}" data-dec="0" data-suf="%">0</div>
+        <div class="d">${esc(T(S.aparente))} ${pc(ap)}</div></div>
+    </div>
+    ${escalaNota(h)}
+    <div class="g2">
+      ${cardRosca(T(S.tRosca), T(S.dRosca), sentimento(h), T(S.avaliacoes), String(n))}
+      ${faixaConfianca(h, n)}
+    </div>
+    ${barrasEstrelas(h.estrelas, n)}
+    ${aspectosDivergentes(d.aspectos)}`;
+}
+
+function visaoNoticia(d){
+  const h = d.hoje;
+  const unicas = Number(h.noticias||0), col = Number(h.coletados||0);
+  const rep = Math.max(0, col - unicas);
+  const veic = h.veiculos || {};
+  const chaves = Object.keys(veic);
+  const topo = Math.max(1, ...chaves.map(k => Number(veic[k])));
+  const barras = chaves.slice(0,10).map(k => `<div class="est largo">
+      <span class="lab" title="${esc(k)}">${esc(k)}</span>
+      <span class="pista"><span class="ench" data-w="${(Number(veic[k])/topo*100).toFixed(1)}%"></span></span>
+      <span class="qtd">${n0(veic[k])}</span></div>`).join('');
+
+  return `<div class="aviso"><b>${esc(nome(d))}.</b> ${esc(T(S.avisoNoticia))}</div>
+    <div class="heroi">
+      <div class="cx"><div class="k">${esc(T(S.tNoticias))}</div>
+        <div class="v num-tab" data-num="${unicas}" data-dec="0">0</div>
+        <div class="d">${esc(T(S.dNoticias))}</div></div>
+      <div class="cx"><div class="k">${esc(T(S.tColetadas))}</div>
+        <div class="v num-tab" data-num="${col}" data-dec="0">0</div>
+        <div class="d">${esc(T(S.hoje))}</div></div>
+      <div class="cx"><div class="k">${esc(T(S.tAssuntos))}</div>
+        <div class="v num-tab" data-num="${Number(h.aspectos||0)}" data-dec="0">0</div>
+        <div class="d">${esc(T(S.dAssuntos))}</div></div>
+    </div>
+    <div class="g2">
+      ${cardRosca(T(S.tUnicas) + ' × ' + T(S.tRepetidas), T(S.dVeiculos), [
+          {nome:T(S.tUnicas),    v:unicas, cor:'#c9a227'},
+          {nome:T(S.tRepetidas), v:rep,    cor:'#5e3850'}
+        ], T(S.tColetadas), String(col))}
+      ${chaves.length ? `<div class="card"><h3>${esc(T(S.tVeiculos))}</h3>
+        <p class="sub">${chaves.length} ${esc(T(S.veiculosN))}</p>${barras}</div>` : ''}
+    </div>
+    ${aspectosDivergentes(d.aspectos, T(S.tAspectosN), T(S.dAspectosN))}`;
+}
+
+function secaoItens(d){
+  const aval = d.origem === 'avaliacao';
+  const todos = (d.itens||[]).map((it,i) => ({
+    ...it, _id: it.id || ('n'+i),
+    _nota: Number(it.nota||0),
+    _texto: it.texto || '',
+    _fonte: it.fonte || '', _url: it.url || '',
+    _estado: d.marcas?.[it.id || ('n'+i)] || null
+  }));
+
+  const termo = EST.busca.trim().toLowerCase();
+  const lista = todos.filter(it =>
+    (!EST.estrela || it._nota === EST.estrela) &&
+    (EST.marca === 'todos' ||
+     (EST.marca === 'nenhum' && !it._estado) || it._estado === EST.marca) &&
+    (!termo || (it._texto + ' ' + (it.titulo||'')).toLowerCase().includes(termo))
+  );
+
+  const chipsEstrela = aval ? [0,5,4,3,2,1].map(k =>
+    `<button class="chip" data-estrela="${k}" aria-pressed="${EST.estrela===k}">${
+      k ? k+' ★' : esc(T(S.todos))}</button>`).join('') : '';
+  const chipsMarca = [['todos',S.todos],['nenhum',S.naoVistos],['visto',S.vistosF],['resolvido',S.resolvidosF]]
+    .map(([k,v]) => `<button class="chip" data-marca="${k}" aria-pressed="${EST.marca===k}">${esc(T(v))}</button>`).join('');
+
+  const cartoes = lista.map(it => {
+    const estrelas = aval ? `<span class="estrelinhas">${
+      [1,2,3,4,5].map(k => k <= it._nota ? '★' : '<span class="off">★</span>').join('')}</span>` : '';
+    return `<article class="item ${it._estado||''}" data-id="${esc(it._id)}">
+      <div class="item-topo">${estrelas}
+        <span class="item-fonte">${esc(it._fonte)}${it.data_avaliacao ? ' · '+esc(it.data_avaliacao.slice(0,10)) : ''}</span>
+        <span class="acoes">
+          <button class="mini v" data-marcar="visto" aria-pressed="${it._estado==='visto'}">${esc(T(S.visto))}</button>
+          <button class="mini" data-marcar="resolvido" aria-pressed="${it._estado==='resolvido'}">${esc(T(S.resolvido))}</button>
+        </span></div>
+      ${!aval && it.titulo ? `<p><b>${esc(it.titulo)}</b></p>` : ''}
+      <p>${it._texto ? esc(it._texto) : `<i>${esc(T(S.semTexto))}</i>`}</p>
+      ${it._url ? `<p style="margin-top:6px"><a href="${esc(it._url)}" target="_blank" rel="noopener">${esc(it._url.slice(0,70))}…</a></p>` : ''}
+    </article>`;
+  }).join('');
+
+  return `<div class="card"><h3>${esc(T(S.tItens))}</h3>
+      <p class="sub">${esc(T(S.dItens))}</p>
+      <div class="filtros">${chipsEstrela}${chipsEstrela?'<span style="width:10px"></span>':''}${chipsMarca}
+        <input class="busca" id="busca" placeholder="${esc(T(S.buscar))}" value="${esc(EST.busca)}"></div>
+      <p class="sub">${lista.length} / ${todos.length}</p>
+    </div>
+    ${cartoes || `<p class="vazio">${esc(T(S.nenhumItem))}</p>`}`;
+}
+
+function secaoAudio(d){
+  const h = d.hoje || {};
+  if (!h.audio) return `<div class="card"><h3>${esc(T(S.tAudio))}</h3>
+    <p class="vazio">${esc(T(S.semAudio))}</p></div>`;
+  return `<div class="card"><h3>${esc(T(S.tAudio))}</h3>
+    <p class="sub">${esc(T(S.dAudio))}</p>
+    <div class="player">
+      <audio controls preload="none" src="/${esc(h.audio)}"></audio>
+      <button class="bt" data-vel>1×</button>
+    </div>
+    ${h.resumo ? `<details class="texto"><summary>${esc(T(S.lerEmVez))}</summary>
+      <p>${esc(h.resumo)}</p></details>` : ''}</div>`;
+}
+
+const SECOES = {
+  visao: secaoVisao,
+  itens: secaoItens,
+  audio: secaoAudio,
+  hist:  d => linhaTempo(d.historico),
+};
+
+/* ============ animação ============ */
+const parado = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function animar(raiz){
+  raiz.querySelectorAll('[data-num]').forEach(el => {
+    const alvo = Number(el.dataset.num)||0, dec = Number(el.dataset.dec)||0, suf = el.dataset.suf||'';
+    const fim = v => v.toLocaleString('pt-BR',{minimumFractionDigits:dec,maximumFractionDigits:dec}) + suf;
+    if (parado) { el.textContent = fim(alvo); return; }
+    const t0 = performance.now(), dur = 750;
+    const passo = t => {
+      const k = Math.min(1,(t-t0)/dur), e = 1-Math.pow(1-k,3);
+      el.textContent = fim(alvo*e);
+      if (k < 1) requestAnimationFrame(passo);
+    };
+    requestAnimationFrame(passo);
+  });
+  const soltar = () => {
+    raiz.querySelectorAll('[data-w]').forEach(el => { el.style.width = el.dataset.w; });
+    raiz.querySelectorAll('[data-dash]').forEach(el => { el.style.strokeDasharray = el.dataset.dash; });
+  };
+  parado ? soltar() : requestAnimationFrame(() => requestAnimationFrame(soltar));
+}
+
+/* ============ render ============ */
+function menu(d){
+  const temAval = d.origem === 'avaliacao';
+  const itens = [
+    ['visao', S.mVisao,  '◎', ''],
+    ['itens', temAval ? S.mItens : S.mNoticias, '▤', String((d.itens||[]).length || '')],
+    ['audio', S.mAudio,  '♪', ''],
+    ['hist',  S.mHist,   '◴', String((d.historico||[]).length || '')],
+  ];
+  document.getElementById('menu').innerHTML = itens.map(([k,v,ic,pino]) =>
+    `<button data-secao="${k}" aria-current="${EST.secao===k}">
+       <span class="ic">${ic}</span>${esc(T(v))}
+       ${pino ? `<span class="pino">${pino}</span>` : ''}</button>`).join('');
+
+  const h = d.hoje || {};
+  const linhas = h.origem === 'avaliacao'
+    ? [[T(S.mItens), n0(h.avaliacoes)],
+       [T(S.positivas),  n0(h.positivas)],
+       [T(S.negativas),  n0(h.negativas)],
+       [T(S.google),     n2(h.nota_google)+' · '+n0(h.total_google)]]
+    : [[T(S.tNoticias),  n0(h.noticias)],
+       [T(S.tColetadas), n0(h.coletados)],
+       [T(S.tAssuntos),  n0(h.aspectos)]];
+  document.getElementById('resumoLat').innerHTML = h.data
+    ? linhas.map(([k,v]) => `<div><span>${esc(k)}</span><b>${v}</b></div>`).join('')
+    : '';
+}
+
+function render(){
+  const d = atual(), alvo = document.getElementById('conteudo');
+  menu(d);
+
+  const h = d.hoje;
+  const n = Number(h?.avaliacoes||0);
+  const sel = h ? (h.origem === 'avaliacao'
+      ? {baixa:[S.confBaixa,'s-baixa'], media:[S.confMedia,'s-media'], alta:[S.confAlta,'s-alta']}[modo(n)]
+      : [S.soNoticia,'s-noticia']) : null;
+
+  alvo.innerHTML = `<div class="cabeca">
+      <h2>${esc(nome(d))}</h2>
+      ${sel ? `<span class="selo ${sel[1]}">${esc(T(sel[0]))}</span>` : ''}
+      <span class="data">${esc(dataBr(h?.data))}</span>
+    </div>` + (SECOES[EST.secao] || secaoVisao)(d);
+
+  animar(alvo);
+}
+
+/* ============ eventos ============ */
+function ligarEventos(){
+  document.getElementById('menu').addEventListener('click', e => {
+    const b = e.target.closest('[data-secao]'); if (!b) return;
+    EST.secao = b.dataset.secao; EST.busca = ''; render();
+  });
+  document.getElementById('selEmpresa').addEventListener('change', e => {
+    EST.i = +e.target.value; EST.secao = 'visao';
+    EST.estrela = 0; EST.marca = 'todos'; EST.busca = '';
+    render();
+  });
+
+  document.getElementById('conteudo').addEventListener('click', async e => {
+    const asp = e.target.closest('[data-asp]');
+    if (asp) {
+      const det = document.getElementById('det'+asp.dataset.asp);
+      const abrir = asp.getAttribute('aria-expanded') === 'false';
+      asp.setAttribute('aria-expanded', String(abrir));
+      if (det) det.hidden = !abrir;
+      return;
+    }
+    const ch = e.target.closest('[data-estrela],[data-marca]');
+    if (ch) {
+      if (ch.dataset.estrela !== undefined) EST.estrela = +ch.dataset.estrela;
+      else EST.marca = ch.dataset.marca;
+      render(); return;
+    }
+    const vel = e.target.closest('[data-vel]');
+    if (vel) {
+      const a = vel.closest('.player').querySelector('audio');
+      const v = a.playbackRate >= 2 ? 1 : a.playbackRate + 0.5;
+      a.playbackRate = v; vel.textContent = (v % 1 ? v.toFixed(1) : v) + '×';
+      return;
+    }
+    const mk = e.target.closest('[data-marcar]');
+    if (mk) {
+      const art = mk.closest('.item'), d = atual();
+      const novo = mk.getAttribute('aria-pressed') === 'true' ? null : mk.dataset.marcar;
+      d.marcas = d.marcas || {};
+      if (novo) d.marcas[art.dataset.id] = novo; else delete d.marcas[art.dataset.id];
+      render();
+      try {
+        await fetch(CFG.api, { method:'POST',
+          headers:{'Authorization':'Bearer '+EST.tok,'Content-Type':'application/json'},
+          body: JSON.stringify({acao:'marcar', empresa:d.empresa, id:art.dataset.id, estado:novo}) });
+      } catch(err){ console.error(err); }
+    }
+  });
+
+  document.getElementById('conteudo').addEventListener('input', e => {
+    if (e.target.id !== 'busca') return;
+    EST.busca = e.target.value;
+    clearTimeout(window._b);
+    window._b = setTimeout(() => {
+      render();
+      const c = document.getElementById('busca');
+      if (c) { c.focus(); c.setSelectionRange(c.value.length, c.value.length); }
+    }, 260);
+  });
+
+  document.getElementById('btEntrar').addEventListener('click', entrar);
+  document.getElementById('btSair').addEventListener('click', () => {
+    apaga('token');
+    location.href = CFG.dominio + '/logout?client_id=' + CFG.cliente +
+      '&logout_uri=' + encodeURIComponent(REDIR);
+  });
+}
+
+/* ============ fluxo ============ */
+function tela(id){
+  ['telaLogin','telaCarregando','telaPainel'].forEach(t =>
+    document.getElementById(t).hidden = (t !== id));
+}
+
+async function traduzirTudo(){
+  const rotulos = [...new Set(EST.dados.flatMap(d => (d.aspectos||[]).map(a => a.aspecto)))];
+  if (!rotulos.length && IDIOMA === 'pt') return;
+  try {
+    const r = await fetch(CFG.api, { method:'POST',
+      headers:{'Authorization':'Bearer '+EST.tok,'Content-Type':'application/json'},
+      body: JSON.stringify({acao:'traduzir', idioma:IDIOMA, rotulos, textos:Object.values(S)}) });
+    if (r.ok) DIC = await r.json();
+  } catch(e){ console.error(e); }
+  document.documentElement.lang = IDIOMA;
+  ['tSub','tLoginSub'].forEach(i => document.getElementById(i).textContent = T(S.sub));
+  document.getElementById('tLoginTxt').textContent = T(S.loginTxt);
+  document.getElementById('tCarregando').textContent = T(S.carregando);
+  document.getElementById('tEmpresa').textContent = T(S.empresa);
+  document.getElementById('btSair').textContent = T(S.sair);
+}
+
+async function carregar(tok){
+  EST.tok = tok;
+  tela('telaCarregando');
+  const r = await fetch(CFG.api, { headers:{ Authorization:'Bearer '+tok } });
+  if (r.status === 401) { apaga('token'); tela('telaLogin'); return; }
+  if (!r.ok) throw new Error('API ' + r.status);
+  const d = await r.json();
+  EST.dados = d.dados || [];
+
+  document.getElementById('selEmpresa').innerHTML = EST.dados
+    .map((x,i) => `<option value="${i}">${esc(nome(x))}</option>`).join('');
+  document.getElementById('quem').textContent = dono(tok);
+  tela('telaPainel');
+  render();
+  await traduzirTudo();
+  render();
+}
+
+ligarEventos();
+(async () => {
+  try {
+    const code = new URLSearchParams(location.search).get('code');
+    if (code) {
+      const tok = await trocarCodigo(code);
+      history.replaceState({}, '', REDIR);
+      await carregar(tok);
+      return;
+    }
+    const tok = le('token');
+    if (tok && valido(tok)) { await carregar(tok); return; }
+    tela('telaLogin');
+  } catch (e) {
+    console.error(e);
+    apaga('token');
+    tela('telaLogin');
+  }
+})();
+</script>
+</body>
+</html>
