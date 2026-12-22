@@ -1,0 +1,75 @@
+# ==========================================================
+# .gitignore do projeto Delphi
+# Lista de coisas que o Git nunca deve enviar para o GitHub.
+# ==========================================================
+
+# ----- SEGREDOS. Esta e a parte que importa de verdade -----
+# Arquivos de variavel de ambiente, onde quase todo mundo
+# guarda chave de API durante o desenvolvimento.
+.env
+.env.*
+*.env
+
+# Credenciais da AWS exportadas, em qualquer formato.
+credentials
+credentials.*
+aws-credentials*
+*.credentials
+
+# Chaves e certificados.
+*.pem
+*.key
+*.ppk
+*.p12
+*.pfx
+id_rsa
+id_rsa.*
+
+# A configuracao de verdade das empresas monitoradas.
+# O repositorio so deve conter config-empresas.exemplo.json.
+config-empresas.json
+empresas.json
+segredos.json
+secrets.json
+
+# ----- Saidas do empacotamento da infraestrutura -----
+# O "aws cloudformation package" gera um template novo que
+# aponta para o codigo ja enviado ao S3. Ele nao deve ser
+# versionado, porque e gerado a cada implantacao.
+*-empacotado.yaml
+*-packaged.yaml
+packaged-*.yaml
+saida-*.yaml
+
+# Pacotes de codigo das funcoes, gerados na hora de implantar.
+*.zip
+
+# ----- Python -----
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# ----- Sistema operacional -----
+# Arquivos que o Windows e o macOS criam sozinhos dentro das
+# pastas e que nao tem nada a ver com o projeto.
+Thumbs.db
+ehthumbs.db
+desktop.ini
+.DS_Store
+
+# ----- Editores -----
+.vscode/
+.idea/
+*.swp
+*~
+
+# ----- Registros e arquivos temporarios -----
+*.log
+*.tmp
+*.bak
+rascunho/
+temp/
+tmp/
