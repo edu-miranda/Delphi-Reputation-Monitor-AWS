@@ -1,0 +1,1367 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Delphi · Monitor de reputação na AWS</title>
+<meta name="description" content="Um sistema serverless que lê o que os clientes dizem, separa elogio de reclamação por assunto e corrige a nota quando a amostra é pequena.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{
+  --fundo:#170d11; --fundo2:#1e1218; --carta:#241620; --borda:#3a2430;
+  --ouro:#c9a227; --ouro2:#e6c45c; --ouro3:#f5e09a; --creme:#fdf7e4;
+  --texto:#f2e8ea; --mudo:#a8929b;
+  --verde:#7cbb9c; --terra:#dd7f66; --azul:#8aa9c9;
+  --raio:14px; --max:1080px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth; -webkit-text-size-adjust:100%}
+body{
+  margin:0; background:var(--fundo); color:var(--texto);
+  font:16px/1.65 Inter,system-ui,-apple-system,sans-serif; -webkit-font-smoothing:antialiased;
+  overflow-x:hidden; overscroll-behavior-y:none;
+}
+[hidden]{display:none!important}
+h1,h2,h3{font-family:'Cormorant Garamond',Georgia,serif; font-weight:600; line-height:1.15; margin:0}
+h1{font-size:clamp(34px,6.2vw,60px); letter-spacing:-.5px}
+h2{font-size:clamp(26px,4.2vw,40px)}
+h3{font-size:clamp(19px,2.6vw,25px)}
+p{margin:0 0 1em}
+a{color:var(--ouro2)}
+button,input{font-family:inherit; outline:none!important; -webkit-tap-highlight-color:transparent}
+button:focus,button:focus-visible,[role=button]:focus,[role=button]:focus-visible{outline:none!important}
+.env{max-width:var(--max); margin:0 auto; padding:0 22px}
+.ico{width:1em; height:1em; stroke:currentColor; fill:none; stroke-width:1.7;
+  stroke-linecap:round; stroke-linejoin:round; display:block; flex:none}
+
+/* ============================================================ cabeçalho */
+header.topo{position:sticky; top:0; z-index:60; backdrop-filter:blur(14px);
+  -webkit-backdrop-filter:blur(14px);
+  background:rgba(23,13,17,.88); border-bottom:1px solid var(--borda);
+  padding-top:env(safe-area-inset-top)}
+.topo .env{display:flex; align-items:center; gap:14px; height:62px}
+.marca{font-family:'Cormorant Garamond',serif; font-size:23px; color:var(--ouro);
+  font-weight:700; letter-spacing:.5px; flex:none}
+.marca small{display:block; font-family:Inter,sans-serif; font-size:9px; letter-spacing:2.6px;
+  color:var(--mudo); font-weight:600; margin-top:-5px; white-space:nowrap}
+
+/* abas: pílula escura com aro dourado girando */
+nav.abas{position:relative; display:flex; gap:2px; margin-left:auto; padding:4px;
+  background:#140b10; border:1px solid var(--borda); border-radius:13px;
+  overflow-x:auto; scrollbar-width:none; max-width:100%}
+nav.abas::-webkit-scrollbar{display:none}
+.aba{position:relative; z-index:3; background:none; border:0; color:var(--mudo);
+  font:600 13px Inter,sans-serif; padding:9px 13px; border-radius:9px; cursor:pointer;
+  white-space:nowrap; transition:color .3s; min-height:38px}
+.aba:hover{color:var(--texto)}
+.aba[aria-selected=true]{color:var(--ouro3)}
+.aroAba{position:absolute; top:4px; height:calc(100% - 8px); border-radius:11px; z-index:1;
+  overflow:hidden; pointer-events:none;
+  transition:left .55s cubic-bezier(.65,0,.3,1), width .55s cubic-bezier(.65,0,.3,1)}
+.aroAba::before{content:""; position:absolute; left:50%; top:50%; width:460%; aspect-ratio:1;
+  transform:translate(-50%,-50%); animation:gira 9s linear infinite;
+  background:conic-gradient(from 0deg,
+    rgba(245,224,154,0) 0deg, rgba(245,224,154,.3) 30deg, #f5e09a 60deg, #fff6d8 74deg,
+    #e6c45c 102deg, rgba(201,162,39,.2) 148deg, rgba(201,162,39,0) 196deg, rgba(201,162,39,0) 360deg)}
+.aroAba::after{content:""; position:absolute; inset:2px; border-radius:9px; background:#1d1017}
+@keyframes gira{to{transform:translate(-50%,-50%) rotate(360deg)}}
+
+/* interruptor de idioma */
+.swi{position:relative; display:inline-flex; align-items:center; cursor:pointer; border:0;
+  padding:0; background:none; flex:none}
+.swi .trilho{position:relative; display:flex; align-items:center; height:38px; min-width:98px;
+  border-radius:99px; padding:0 5px; background:#140b10; border:1.5px solid var(--ouro)}
+.swi .rot{font:800 12.5px Inter,sans-serif; letter-spacing:1px; color:var(--ouro2);
+  width:100%; text-align:center; transition:color .4s}
+.swi .bola{position:absolute; top:3px; width:28px; height:28px; border-radius:50%;
+  background:linear-gradient(135deg,var(--ouro3),var(--ouro));
+  box-shadow:0 0 14px rgba(230,196,92,.55);
+  transition:left .5s cubic-bezier(.4,1.35,.5,1)}
+
+/* ================================================================ peças */
+.carta{background:var(--carta); border:1px solid var(--borda); border-radius:var(--raio);
+  padding:20px}
+.grade{display:grid; gap:16px}
+.g2{grid-template-columns:repeat(auto-fit,minmax(290px,1fr))}
+.g3{grid-template-columns:repeat(auto-fit,minmax(232px,1fr))}
+.cabeca{margin-bottom:22px}
+.cabeca .ord{font:700 11px Inter,sans-serif; letter-spacing:3px; color:var(--ouro);
+  margin-bottom:9px}
+.cabeca p{color:var(--mudo); margin:9px 0 0; max-width:62ch}
+.nota{background:var(--fundo2); border-left:3px solid var(--ouro); border-radius:0 10px 10px 0;
+  padding:13px 16px; font-size:14.5px; margin:14px 0 0}
+.frases{background:var(--fundo2); border-left:2px solid var(--terra); padding:11px 14px;
+  border-radius:0 9px 9px 0; font-size:13.5px; color:var(--mudo); margin:11px 0}
+.frases p{margin:0 0 7px}
+.frases p:last-child{margin:0}
+.bt{display:inline-flex; align-items:center; gap:8px; background:var(--ouro); color:#1a1012;
+  border:0; border-radius:10px; font:700 14px Inter,sans-serif; padding:11px 19px;
+  cursor:pointer; text-decoration:none; min-height:44px; transition:.22s}
+.bt:hover{background:var(--ouro2)}
+.bt.vazio{background:none; color:var(--ouro); border:1px solid var(--ouro)}
+.bt.vazio:hover{background:rgba(201,162,39,.12)}
+.acoes{display:flex; flex-wrap:wrap; gap:11px; margin-top:22px}
+.t{border-bottom:1px dashed var(--ouro); cursor:help; position:relative}
+.t::after{content:attr(data-d); position:absolute; left:50%; bottom:calc(100% + 9px);
+  transform:translateX(-50%); width:min(270px,70vw); background:#2c1b26;
+  border:1px solid var(--ouro); border-radius:10px; padding:10px 12px;
+  font:400 12.5px/1.5 Inter,sans-serif; color:var(--texto); text-align:left;
+  opacity:0; pointer-events:none; transition:opacity .2s; z-index:40;
+  box-shadow:0 12px 30px rgba(0,0,0,.5)}
+.t:hover::after,.t:focus::after,.t.vendo::after{opacity:1}
+
+/* revelar: o card entra desfocado e ganha nitidez */
+.rev{opacity:.18; filter:blur(7px); transition:opacity .65s ease, filter .65s ease}
+.rev.on{opacity:1; filter:none}
+
+/* ================================================================= topo */
+.hero{position:relative; overflow:hidden; isolation:isolate; border-bottom:1px solid var(--borda)}
+.malha{position:absolute; inset:0; z-index:0; pointer-events:none; overflow:hidden}
+.malha i{position:absolute; border-radius:50%; filter:blur(72px); display:block}
+.m1{width:52%; height:62%; background:rgba(201,162,39,.44); top:-18%; left:-8%;
+  animation:fl1 17s ease-in-out infinite alternate}
+.m2{width:46%; height:55%; background:rgba(230,196,92,.32); bottom:-20%; right:-6%;
+  animation:fl2 21s ease-in-out infinite alternate}
+.m3{width:42%; height:50%; background:rgba(150,110,25,.44); top:28%; left:38%;
+  animation:fl3 25s ease-in-out infinite alternate}
+@keyframes fl1{to{transform:translate(32%,24%) scale(1.22)}}
+@keyframes fl2{to{transform:translate(-28%,-20%) scale(1.18)}}
+@keyframes fl3{to{transform:translate(-22%,18%) scale(1.26)}}
+#esfera{position:absolute; inset:0; width:100%; height:100%; z-index:1}
+.hero .escuro{position:absolute; inset:0; z-index:2; pointer-events:none;
+  background:linear-gradient(180deg,rgba(20,11,16,.93) 0%,rgba(20,11,16,.84) 26%,
+    rgba(20,11,16,.42) 48%,rgba(20,11,16,.1) 66%,transparent 80%),
+    radial-gradient(ellipse at 50% 60%,transparent 48%,rgba(20,11,16,.55) 100%)}
+.desf{transition:filter .45s ease}
+.hero.aberto .desf:not(.aberto){filter:blur(8px) brightness(.42)}
+.hero.aberto .malha.desf{filter:brightness(.42)}   /* já é borrão; desfocar vaza o recorte */
+.hero.aberto .hc{pointer-events:none}
+
+.hc{position:relative; z-index:5; text-align:center; padding:60px 22px 26px}
+.olho{font:700 10.5px Inter,sans-serif; letter-spacing:4px; color:var(--ouro2); margin-bottom:14px}
+.hc h1{margin:0 auto 14px; max-width:16em; text-shadow:0 4px 30px rgba(0,0,0,.8)}
+.hc h1 em{font-style:normal; color:var(--ouro3)}
+.lede{font-size:14.5px; color:#d6c4ca; margin:0 auto 24px; max-width:32em; line-height:1.6;
+  text-shadow:0 2px 14px rgba(0,0,0,.8)}
+
+.aro{position:relative; border-radius:99px; overflow:hidden; display:inline-block; padding:2px;
+  isolation:isolate}
+.aro::before{content:""; position:absolute; left:50%; top:50%; width:460%; aspect-ratio:1; z-index:0;
+  transform:translate(-50%,-50%); animation:gira 9s linear infinite;
+  background:conic-gradient(from 0deg,
+    rgba(245,224,154,0) 0deg, rgba(245,224,154,.3) 30deg, #f5e09a 60deg, #fff6d8 74deg,
+    #e6c45c 102deg, rgba(201,162,39,.2) 148deg, rgba(201,162,39,0) 196deg, rgba(201,162,39,0) 360deg)}
+.aro>*{position:relative; z-index:1}
+.hbt{display:inline-flex; align-items:center; gap:9px; background:var(--creme); color:#201219;
+  border:0; border-radius:99px; font:700 14px Inter,sans-serif; padding:13px 25px; cursor:pointer;
+  position:relative; overflow:hidden; min-height:46px;
+  transition:transform .5s cubic-bezier(.55,0,.25,1)}
+.hbt span{position:relative; z-index:2; display:inline-flex; align-items:center}
+.hbt .ico{width:16px; height:16px; stroke-width:2.3}
+.hbt::after{content:""; position:absolute; inset:0; z-index:1; border-radius:99px;
+  background:linear-gradient(90deg,transparent,rgba(201,162,39,.75));
+  transform:translateX(-100%); opacity:0}
+.hbt.go{transform:translateX(34px)}
+.hbt.go::after{animation:rastro .5s ease-out}
+@keyframes rastro{0%{transform:translateX(-100%); opacity:.9}100%{transform:translateX(100%); opacity:0}}
+
+.palco{position:relative; z-index:5; height:300px; max-width:var(--max); margin:0 auto}
+.alvo{position:absolute; inset:0; pointer-events:none}
+.fcard{position:absolute; z-index:6; width:min(40%,220px); text-align:left; cursor:pointer;
+  background:rgba(36,22,32,.55); backdrop-filter:blur(13px) saturate(135%);
+  -webkit-backdrop-filter:blur(13px) saturate(135%);
+  border:1px solid rgba(230,196,92,.26); border-radius:13px; padding:15px 14px; color:var(--texto);
+  box-shadow:0 12px 32px rgba(0,0,0,.42); overflow:hidden;
+  transition:width .42s cubic-bezier(.3,1.1,.45,1), top .42s cubic-bezier(.3,1.1,.45,1),
+    max-height .42s cubic-bezier(.3,1.1,.45,1), transform .3s, border-color .3s,
+    box-shadow .42s, background .42s, padding .42s}
+.fcard:not(.aberto):hover{transform:translateY(-4px); border-color:rgba(245,224,154,.65);
+  box-shadow:0 16px 40px rgba(0,0,0,.5), 0 0 22px rgba(201,162,39,.2)}
+.fcard b{display:block; font:600 14px Inter,sans-serif; line-height:1.3; padding-right:24px}
+.fcard .marc{position:absolute; top:14px; right:14px; width:9px; height:9px; border-radius:50%;
+  background:var(--ouro2); transition:opacity .25s}
+.fcard .marc::after{content:""; position:absolute; inset:0; border-radius:50%;
+  background:var(--ouro2); animation:pulo 2.1s ease-out infinite}
+@keyframes pulo{0%{transform:scale(1); opacity:.75}100%{transform:scale(3.2); opacity:0}}
+.fcard .dica{display:block; font:600 10.5px Inter,sans-serif; letter-spacing:1.3px;
+  color:var(--ouro2); margin-top:9px; opacity:.85; transition:opacity .2s}
+.fe{left:20px; top:18%}
+.fd{right:20px; top:48%}
+.fcard.aberto{z-index:9; width:min(66%,416px); background:rgba(32,19,28,.93);
+  backdrop-filter:blur(22px) saturate(140%); -webkit-backdrop-filter:blur(22px) saturate(140%);
+  border-color:rgba(245,224,154,.45); padding:18px;
+  box-shadow:0 26px 70px rgba(0,0,0,.66), 0 0 36px rgba(201,162,39,.16);
+  overflow-y:auto; overscroll-behavior:contain;
+  scrollbar-width:thin; scrollbar-color:rgba(230,196,92,.45) transparent}
+.fcard.aberto::-webkit-scrollbar{width:6px}
+.fcard.aberto::-webkit-scrollbar-thumb{background:rgba(230,196,92,.45); border-radius:3px}
+.fcard.aberto .marc,.fcard.aberto .dica{opacity:0; pointer-events:none}
+.fcard.aberto b{font-family:'Cormorant Garamond',serif; font-size:21px; margin-bottom:11px;
+  padding-right:0; line-height:1.2}
+.fcard .corpo{display:none}
+.fcard.aberto .corpo{display:block}
+.fcard .corpo p{margin:0 0 9px; font-size:12.5px; color:#cdbac1; line-height:1.6}
+.fcard.aberto .corpo>*{opacity:0; transform:translateY(12px);
+  animation:sobe .5s cubic-bezier(.25,.9,.3,1) forwards}
+.fcard.aberto .corpo>*:nth-child(1){animation-delay:.10s}
+.fcard.aberto .corpo>*:nth-child(2){animation-delay:.22s}
+.fcard.aberto .corpo>*:nth-child(3){animation-delay:.34s}
+.fcard.aberto .corpo>*:nth-child(4){animation-delay:.46s}
+@keyframes sobe{to{opacity:1; transform:none}}
+.fcard .corpo .fim{margin:11px 0 0; padding-top:9px; border-top:1px solid rgba(230,196,92,.16);
+  font:600 9.5px Inter,sans-serif; letter-spacing:1.4px; color:rgba(230,196,92,.75);
+  text-align:center}
+
+.nums{position:relative; z-index:5; padding:4px 22px 34px; max-width:var(--max); margin:0 auto}
+.nC{display:grid; grid-template-columns:repeat(4,1fr); gap:14px; max-width:720px; margin:0 auto}
+.nbloco{position:relative; padding-top:14px; text-align:center;
+  opacity:0; transform:translateY(12px); transition:opacity .5s, transform .5s}
+.nbloco.ok{opacity:1; transform:none}
+.nbloco::before{content:""; position:absolute; top:0; left:50%;
+  transform:translateX(-50%) scaleX(0); width:34px; height:2px; border-radius:2px;
+  transition:transform .5s cubic-bezier(.3,1.2,.5,1);
+  background:linear-gradient(90deg,transparent,var(--ouro2),transparent)}
+.nbloco.ok::before{transform:translateX(-50%) scaleX(1)}
+.nv{font-family:'Cormorant Garamond',serif; font-size:clamp(18px,2.8vw,31px); color:var(--ouro3);
+  line-height:1; text-shadow:0 3px 18px rgba(0,0,0,.6); white-space:nowrap}
+.nr{font:500 10px Inter,sans-serif; letter-spacing:1.2px; text-transform:uppercase;
+  color:#b0999f; margin-top:7px; line-height:1.35}
+
+/* ============================================================= diagrama */
+.figura{background:var(--fundo2); border:1px solid var(--borda); border-radius:var(--raio);
+  padding:18px}
+.figura svg{width:100%; height:auto; display:block}
+.no rect{fill:#241620; stroke:var(--borda); stroke-width:1.5; transition:.3s}
+.no text{fill:var(--mudo); font:600 11px Inter,sans-serif; letter-spacing:.4px; transition:.3s}
+.no.fora rect{stroke-dasharray:4 3}
+.no.aceso rect{fill:#32203a; stroke:var(--ouro); filter:drop-shadow(0 0 9px rgba(201,162,39,.45))}
+.no.aceso text{fill:var(--ouro3)}
+.fio{stroke:var(--borda); stroke-width:2; fill:none; transition:.3s}
+.fio.aceso{stroke:var(--ouro); stroke-width:2.6}
+#bolinha{fill:var(--ouro3); opacity:0}
+#halo{fill:var(--ouro2); opacity:0}
+.controles{display:flex; align-items:center; gap:10px; margin-top:14px; flex-wrap:wrap}
+.cbt{width:40px; height:40px; border-radius:50%; border:1px solid var(--borda); background:none;
+  color:var(--ouro2); cursor:pointer; display:grid; place-items:center; flex:none; transition:.22s}
+.cbt:hover{border-color:var(--ouro); background:rgba(201,162,39,.12)}
+.cbt .ico{width:16px; height:16px}
+.passo{flex:1 1 230px; min-width:0}
+.passo b{display:block; font:600 14.5px Inter,sans-serif; color:var(--ouro2)}
+.passo p{margin:3px 0 0; font-size:13.5px; color:var(--mudo); line-height:1.5}
+.barra{height:3px; background:var(--borda); border-radius:2px; margin-top:12px; overflow:hidden}
+.barra i{display:block; height:100%; background:var(--ouro); border-radius:2px; transition:width .5s}
+
+/* ========================================================= comparação */
+.comp{display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.pn{background:var(--fundo2); border:1px solid var(--borda); border-radius:var(--raio);
+  overflow:hidden}
+.pn-topo{display:flex; justify-content:space-between; align-items:baseline; gap:10px;
+  padding:12px 16px; border-bottom:1px solid var(--borda); background:#241620}
+.pn-topo b{font-size:15px}
+.pn-topo span{font-size:12px; color:var(--mudo)}
+.pn-corpo{padding:16px}
+.estrelas{display:flex; gap:3px; margin-bottom:13px}
+.estrelas .ico{width:19px; height:19px; stroke:var(--ouro); fill:none}
+.estrelas .ico.cheia{fill:var(--ouro)}
+.dupla{display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:12px 0}
+.cx{background:var(--carta); border:1px solid var(--borda); border-radius:10px;
+  padding:11px; text-align:center}
+.cx em{display:block; font:600 9.5px Inter,sans-serif; letter-spacing:1.3px; color:var(--mudo);
+  font-style:normal; margin-bottom:5px}
+.cx b{font-family:'Cormorant Garamond',serif; font-size:27px; line-height:1}
+.cx.crua b{color:var(--mudo)}
+.cx.just b{color:var(--ouro)}
+.leg{display:flex; justify-content:space-between; font-size:12.5px; color:var(--mudo);
+  margin-top:11px}
+.leg b{color:var(--texto)}
+.medidor{height:7px; background:#140b10; border-radius:4px; overflow:hidden; margin-top:5px}
+.medidor i{display:block; height:100%; border-radius:4px; transition:width .6s cubic-bezier(.3,1.1,.5,1)}
+.vered{font-size:13.5px; color:var(--mudo); line-height:1.6; margin-top:14px;
+  padding-top:12px; border-top:1px solid var(--borda)}
+.vered b{color:var(--texto)}
+.asp{display:flex; align-items:center; gap:10px; padding:7px 0; cursor:pointer;
+  border-radius:8px; transition:.2s; min-height:40px}
+.asp:hover{background:rgba(201,162,39,.07)}
+.asp-n{width:96px; flex:none; font-size:12.5px; color:var(--mudo)}
+.asp-b{flex:1; display:flex; height:11px; border-radius:6px; overflow:hidden; min-width:40px}
+.asp-b i{display:block; height:100%}
+.asp-b .neg{background:var(--terra)}
+.asp-b .pos{background:var(--verde)}
+.asp-c{width:34px; flex:none; text-align:right; font:600 12px Inter,sans-serif; color:var(--mudo)}
+
+/* ============================================================== tabela */
+.ct{width:100%; border-collapse:collapse; font-size:13.5px}
+.ct th{text-align:left; font:600 10px Inter,sans-serif; letter-spacing:1.3px; color:var(--mudo);
+  text-transform:uppercase; padding:0 0 8px; border-bottom:1px solid var(--borda)}
+.ct th:last-child,.ct td:last-child{text-align:right}
+.ct td{padding:9px 0; border-bottom:1px solid var(--borda)}
+.ct td:last-child{font-variant-numeric:tabular-nums; color:var(--ouro2); white-space:nowrap}
+.ct .pq{color:var(--mudo); font-size:12px}
+.ct .tot td{border-bottom:0; border-top:2px solid var(--ouro); font-weight:700; padding-top:11px}
+.ct .tot td:last-child{color:var(--ouro3); font-size:16px}
+
+/* ====================================== barra de avaliações por dia */
+.volume .cab2{display:flex; justify-content:space-between; align-items:baseline;
+  flex-wrap:wrap; gap:10px; margin-bottom:14px}
+.volume .cab2 b:last-child{font-family:'Cormorant Garamond',serif; font-size:26px;
+  color:var(--ouro3); line-height:1}
+.trilha{position:relative; height:42px; margin-top:4px}
+.trilha .base{position:absolute; top:18px; left:0; right:0; height:6px; background:#140b10;
+  border-radius:4px}
+.trilha .cheio{position:absolute; top:18px; left:0; height:6px; border-radius:4px;
+  background:linear-gradient(90deg,#8a6f1c,var(--ouro),var(--ouro2));
+  transition:width .4s cubic-bezier(.34,1.4,.5,1)}
+.trilha .marca{position:absolute; top:15px; width:2px; height:12px; background:var(--borda);
+  transform:translateX(-50%)}
+.trilha .bola{position:absolute; top:11px; width:20px; height:20px; border-radius:50%;
+  background:var(--ouro); border:3px solid var(--fundo2);
+  box-shadow:0 0 0 1px var(--ouro), 0 0 16px rgba(230,196,92,.6);
+  transform:translateX(-50%); pointer-events:none;
+  transition:left .4s cubic-bezier(.34,1.4,.5,1)}
+.trilha input{position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer;
+  margin:0; -webkit-appearance:none; appearance:none}
+.escalas{display:flex; justify-content:space-between; font-size:11.5px; color:var(--mudo);
+  margin-top:2px}
+.escalas span{flex:1; text-align:center}
+.escalas span:first-child{text-align:left}
+.escalas span:last-child{text-align:right}
+.escalas span.on{color:var(--ouro2); font-weight:600}
+
+/* ============================================================= opinião */
+.opin{position:relative; border-radius:var(--raio); overflow:hidden; background:#140b10;
+  padding:46px 22px; text-align:center; border:1px solid rgba(230,196,92,.3)}
+.opin::before,.opin::after{content:""; position:absolute; border-radius:50%; filter:blur(52px);
+  pointer-events:none; z-index:0}
+.opin::before{width:60%; height:140%; background:rgba(201,162,39,.4); top:-55%; left:-14%;
+  animation:aur1 13s ease-in-out infinite alternate}
+.opin::after{width:54%; height:130%; background:rgba(150,110,25,.45); bottom:-60%; right:-10%;
+  animation:aur2 16s ease-in-out infinite alternate}
+@keyframes aur1{to{transform:translate(70%,40%) scale(1.25)}}
+@keyframes aur2{to{transform:translate(-60%,-34%) scale(1.2)}}
+.opin>*{position:relative; z-index:2}
+.opin h2{margin-bottom:12px}
+.opin p{color:#d6c4ca; max-width:40em; margin:0 auto 24px; font-size:15px}
+.opin .acoes{justify-content:center}
+.opin .bt{min-height:48px}
+
+/* =============================================================== rodapé */
+footer.pe{border-top:1px solid var(--borda); background:var(--fundo2); margin-top:56px;
+  padding:44px 0 40px; padding-bottom:calc(40px + env(safe-area-inset-bottom))}
+footer.pe h2{margin-bottom:12px}
+footer.pe p{color:var(--mudo); max-width:60ch}
+.credito{display:flex; flex-direction:column; gap:5px; margin-top:26px; padding-top:18px;
+  border-top:1px solid var(--borda); font-size:12.5px; color:var(--mudo)}
+main{padding-top:44px}
+.painel{animation:entra .4s ease}
+@keyframes entra{from{opacity:0; transform:translateY(8px)}to{opacity:1; transform:none}}
+
+/* =========================================================== responsivo */
+@media(max-width:860px){
+  .topo .env{height:auto; flex-wrap:wrap; padding-top:10px; padding-bottom:10px; gap:10px}
+  nav.abas{order:3; width:100%; margin-left:0}
+  .swi{margin-left:auto}
+}
+@media(max-width:620px){
+  .hc{padding:38px 18px 20px}
+  .palco{height:auto}
+  .fcard,.fcard.aberto{position:static; width:auto; margin:0 18px 10px; max-height:none;
+    overflow:visible}
+  .alvo{position:static; display:block; height:220px}
+  .nC{grid-template-columns:repeat(2,1fr); gap:20px 8px}
+  .nv{font-size:clamp(16px,5vw,23px)}
+  .dupla{grid-template-columns:1fr 1fr}
+  .asp-n{width:74px; font-size:11.5px}
+  main{padding-top:30px}
+}
+@media(prefers-reduced-motion:reduce){
+  *{animation-duration:.01ms!important; animation-iteration-count:1!important;
+    transition-duration:.01ms!important}
+  html{scroll-behavior:auto}
+  .rev{opacity:1; filter:none}
+}
+</style>
+<noscript><style>
+  .rev{opacity:1!important; filter:none!important}
+  .nbloco{opacity:1!important; transform:none!important}
+  .nbloco::before{transform:translateX(-50%) scaleX(1)!important}
+  nav.abas,.swi,.controles,.barra{display:none!important}
+  .painel[hidden]{display:block!important}
+  .painel{border-top:1px solid var(--borda); padding-top:34px; margin-top:34px}
+  .fcard .corpo{display:block!important}
+  .fcard .dica,.fcard .marc{display:none!important}
+  .fcard{position:static!important; width:auto!important; margin:0 0 12px!important}
+  .palco{height:auto!important}
+  .alvo{position:static!important; display:block!important; height:0!important}
+</style></noscript>
+</head>
+<body>
+<div id="elastico">
+
+<header class="topo"><div class="env">
+  <div class="marca">Delphi<small data-en="REPUTATION MONITOR">MONITOR DE REPUTAÇÃO</small></div>
+  <nav class="abas" id="abas" role="tablist"><span class="aroAba" id="aroAba"></span></nav>
+  <button class="swi" id="btIdioma" aria-label="Switch to English">
+    <span class="trilho"><span class="rot" id="rotIdioma">PT</span><span class="bola" id="bolaIdioma"></span></span>
+  </button>
+</div></header>
+
+<!-- ===================================================== TOPO -->
+<section class="hero" id="hero">
+  <div class="malha desf"><i class="m1"></i><i class="m2"></i><i class="m3"></i></div>
+  <canvas id="esfera" class="desf"></canvas>
+  <div class="escuro desf"></div>
+
+  <div class="hc desf">
+    <div class="olho" data-en="SERVERLESS PROJECT ON AWS">PROJETO SERVERLESS NA AWS</div>
+    <h1 data-en="Your customers already said it all.<br><em>Someone has to read it.</em>">Seus clientes já disseram tudo.<br><em>Alguém precisa ler.</em></h1>
+    <p class="lede" data-en="Every day at 10pm Delphi reads the new reviews of a business, separates praise from complaint by subject, and corrects the rating when too few people have spoken.">
+      Todo dia às 22h o Delphi lê as avaliações novas de um negócio, separa elogio de reclamação
+      por assunto, e corrige a nota quando há pouca gente falando.</p>
+    <span class="aro"><button class="hbt" id="btComo">
+      <span data-en="See how it works">Ver como funciona</span>
+      <span><svg class="ico" viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6"/></svg></span>
+    </button></span>
+  </div>
+
+  <div class="palco">
+    <div class="alvo"></div>
+
+    <div class="fcard fe desf" role="button" tabindex="0">
+      <span class="marc"></span>
+      <b data-en="The subject, separated">O assunto, separado</b>
+      <span class="dica" data-en="TAP TO READ">TOQUE PARA LER</span>
+      <div class="corpo">
+        <p data-en="The star says whether the customer liked it. It does not say what about. Two one-star reviews can be one about the checkout queue and another about the price, and for the business owner those are two completely different problems.">
+          A estrela diz se o cliente gostou. Ela não diz do quê. Duas avaliações de uma estrela
+          podem ser uma por causa da fila do caixa e outra por causa do preço, e para o dono do
+          negócio isso são dois problemas completamente diferentes.</p>
+        <p data-en="Delphi sends each review to targeted sentiment analysis, which reads the whole sentence and names what the customer talked about, and whether they spoke well or badly of that particular subject. Service, price, queue, cleanliness, range.">
+          O Delphi manda cada avaliação para a análise de sentimento por alvo, que lê a frase
+          inteira e aponta de que assunto o cliente falou, e se falou bem ou mal daquele assunto
+          específico. Atendimento, preço, fila, limpeza, variedade.</p>
+        <p data-en="At the end of the day the dashboard shows each subject with how many compliments and how many complaints it got, and the real sentences behind each one. That is how you find out the rating dropped because of the queue, and not the price.">
+          No fim do dia o painel mostra cada assunto com quantos elogios e quantas reclamações
+          recebeu, e as frases de verdade por trás de cada um. É assim que se descobre que a nota
+          caiu por causa da fila, e não do preço.</p>
+        <p class="fim" data-en="CLICK ANYWHERE TO CLOSE">CLIQUE EM QUALQUER LUGAR PARA FECHAR</p>
+      </div>
+    </div>
+
+    <div class="fcard fd desf" role="button" tabindex="0">
+      <span class="marc"></span>
+      <b data-en="The rating, corrected">A nota, corrigida</b>
+      <span class="dica" data-en="TAP TO READ">TOQUE PARA LER</span>
+      <div class="corpo">
+        <p data-en="A business with two five-star reviews has an average of five. One with eight hundred reviews and an average of 4.1 looks worse, but anyone knows the second number is more reliable. The average alone treats them the same.">
+          Um negócio com duas avaliações de cinco estrelas tem média cinco. Um com oitocentas
+          avaliações e média 4,1 parece pior, mas qualquer pessoa sabe que o segundo número é mais
+          confiável. A média sozinha trata os dois do mesmo jeito.</p>
+        <p data-en="Delphi pulls the rating toward the sector average while few people have spoken, and releases it as reviews come in. With two reviews, the five becomes 4.27. With eight hundred, the correction barely exists, because by then the average holds up on its own.">
+          O Delphi puxa a nota na direção da média do setor enquanto há pouca gente falando, e vai
+          soltando conforme as avaliações chegam. Com duas avaliações, o cinco vira 4,27. Com
+          oitocentas, a correção praticamente não existe, porque aí a média já se sustenta sozinha.</p>
+        <p data-en="The same goes for satisfaction. Two good reviews give a hundred per cent, which means nothing. The statistical floor of those two is 34 per cent, and that is the number the dashboard shows.">
+          O mesmo vale para a satisfação. Duas avaliações boas dão cem por cento, o que não
+          significa nada. O piso estatístico dessas duas é 34 por cento, e é esse número que o
+          painel mostra.</p>
+        <p class="fim" data-en="CLICK ANYWHERE TO CLOSE">CLIQUE EM QUALQUER LUGAR PARA FECHAR</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="nums desf"><div class="nC" id="nums">
+    <div class="nbloco"><div class="nv" data-tipo="int" data-de="0" data-para="28">0</div>
+      <div class="nr" data-en="AWS services">serviços da AWS</div></div>
+    <div class="nbloco"><div class="nv" data-tipo="dinheiro" data-de="0" data-para="200">US$ 0,00</div>
+      <div class="nr" data-en="per month">por mês</div></div>
+    <div class="nbloco"><div class="nv" data-tipo="tempo" data-de="0" data-para="120">0 min 0 seg</div>
+      <div class="nr" data-en="of work per day">de trabalho por dia</div></div>
+    <div class="nbloco"><div class="nv" data-tipo="int" data-de="20" data-para="0">20</div>
+      <div class="nr" data-en="servers managed">servidores administrados</div></div>
+  </div></div>
+</section>
+
+<main class="env">
+
+<!-- ===================================================== 1. O PROBLEMA -->
+<section class="painel" id="p-problema" role="tabpanel">
+  <div class="cabeca">
+    <div class="ord" data-en="THE PROBLEM">O PROBLEMA</div>
+    <h2 data-en="The number lies, and nobody has time to read">O número mente, e ninguém tem tempo de ler</h2>
+    <p data-en="Two situations that happen every day, to every business with an address.">Duas situações que acontecem todo dia, com qualquer negócio que tenha endereço.</p>
+  </div>
+
+  <div class="grade g2">
+    <div class="carta rev">
+      <h3 data-en="Nobody reads everything">Ninguém lê tudo</h3>
+      <p data-en="A supermarket gets dozens of reviews a week, spread across Google, and news sites talk about the chain. Reading it all, every day, is a job nobody has. So the problem is only noticed when it is already big.">
+        Um mercado recebe dezenas de avaliações por semana, espalhadas pelo Google, e os sites falam
+        da rede. Ler tudo, todo dia, é um trabalho que ninguém tem. Então o problema só é percebido
+        quando já está grande.</p>
+      <div class="nota" data-en="<b>And the ones that matter are the rare ones.</b> The review that explains why someone stopped coming back is drowned among dozens of “great place”."><b>E as que importam são as raras.</b> A avaliação que explica por que alguém deixou de voltar fica afogada entre dezenas de “lugar ótimo”.</div>
+    </div>
+
+    <div class="carta rev">
+      <h3 data-en="And the number lies">E o número mente</h3>
+      <p data-en="A bakery with two five-star reviews shows a 5.00 rating. A regional chain with 800 reviews shows 4.10. By the number alone, the bakery wins. But two opinions say almost nothing, and 800 say a lot.">
+        Uma padaria com duas avaliações de cinco estrelas aparece com nota 5,00. Uma rede regional
+        com 800 avaliações aparece com 4,10. Pelo número, a padaria ganha. Mas duas opiniões não
+        dizem quase nada, e 800 dizem muito.</p>
+      <div class="nota" data-en="<b>This is not a detail.</b> It is the difference between a decision based on evidence and one based on noise."><b>Isso não é um detalhe.</b> É a diferença entre decidir com base em evidência e decidir com base em ruído.</div>
+    </div>
+  </div>
+
+  <div class="cabeca" style="margin-top:40px">
+    <h3 data-en="What Delphi does about it">O que o Delphi faz a respeito</h3>
+  </div>
+  <div class="grade g3" id="faz"></div>
+</section>
+
+<!-- =================================================== 2. COMO FUNCIONA -->
+<section class="painel" id="p-como" role="tabpanel" hidden>
+  <div class="cabeca">
+    <div class="ord" data-en="HOW IT WORKS">COMO FUNCIONA</div>
+    <h2 data-en="One minute a day, and nothing stays on">Um minuto por dia, e nada fica ligado</h2>
+    <p data-en="Follow the path of a review, from the moment the clock goes off until it becomes a number on screen. It plays on its own.">Acompanhe o caminho de uma avaliação, do momento em que o relógio dispara até virar número na tela. Toca sozinho.</p>
+  </div>
+
+  <div class="figura">
+    <svg viewBox="0 0 650 350" role="img" aria-label="Fluxo diário do sistema">
+      <path class="fio" id="w1" d="M150 100 H190"/>
+      <path class="fio" id="w2" d="M300 100 H340"/>
+      <path class="fio" id="w3" d="M450 100 H490"/>
+      <path class="fio" id="w4" d="M545 140 V230"/>
+      <path class="fio" id="w5" d="M490 270 H450"/>
+      <path class="fio" id="w6" d="M340 270 H300"/>
+      <path class="fio" id="w7" d="M190 270 H150"/>
+      <circle id="halo" r="9"/><circle id="bolinha" r="5"/>
+
+      <g class="no" id="n1"><rect x="40" y="60" width="110" height="80" rx="11"/>
+        <text x="95" y="96" text-anchor="middle" data-en="CLOCK">RELÓGIO</text>
+        <text x="95" y="112" text-anchor="middle" style="font-size:10px" data-en="10pm">22h</text></g>
+      <g class="no" id="n2"><rect x="190" y="60" width="110" height="80" rx="11"/>
+        <text x="245" y="104" text-anchor="middle" data-en="ORCHESTRATOR">ORQUESTRADOR</text></g>
+      <g class="no" id="n3"><rect x="340" y="60" width="110" height="80" rx="11"/>
+        <text x="395" y="104" text-anchor="middle" data-en="COLLECTORS">COLETORES</text></g>
+      <g class="no fora" id="n4"><rect x="490" y="60" width="110" height="80" rx="11"/>
+        <text x="545" y="96" text-anchor="middle" data-en="SOURCES">FONTES</text>
+        <text x="545" y="112" text-anchor="middle" style="font-size:10px" data-en="outside AWS">fora da AWS</text></g>
+
+      <g class="no" id="n5"><rect x="490" y="230" width="110" height="80" rx="11"/>
+        <text x="545" y="266" text-anchor="middle" data-en="ARCHIVE">ARQUIVO</text>
+        <text x="545" y="282" text-anchor="middle" style="font-size:10px" data-en="raw text">texto original</text></g>
+      <g class="no" id="n6"><rect x="340" y="230" width="110" height="80" rx="11"/>
+        <text x="395" y="274" text-anchor="middle" data-en="TRANSLATION">TRADUÇÃO</text></g>
+      <g class="no" id="n7"><rect x="190" y="230" width="110" height="80" rx="11"/>
+        <text x="245" y="266" text-anchor="middle" data-en="SUBJECTS">ASSUNTOS</text>
+        <text x="245" y="282" text-anchor="middle" style="font-size:10px" data-en="and statistics">e estatística</text></g>
+      <g class="no" id="n8"><rect x="40" y="230" width="110" height="80" rx="11"/>
+        <text x="95" y="274" text-anchor="middle" data-en="DASHBOARD">PAINEL</text></g>
+    </svg>
+
+    <div class="controles">
+      <button class="cbt" id="cAnt" aria-label="Passo anterior">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M19 12H6M11 6l-6 6 6 6"/></svg></button>
+      <button class="cbt" id="cTocar" aria-label="Pausar">
+        <svg class="ico" viewBox="0 0 24 24" id="icTocar"><path d="M9 5v14M15 5v14"/></svg></button>
+      <button class="cbt" id="cProx" aria-label="Próximo passo">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6"/></svg></button>
+      <div class="passo"><b id="pTitulo"></b><p id="pTexto"></p></div>
+    </div>
+    <div class="barra"><i id="pBarra"></i></div>
+  </div>
+
+  <div class="cabeca" style="margin-top:40px">
+    <h3 data-en="The pieces, in plain words">As peças, em português claro</h3>
+    <p data-en="Twenty-eight AWS services run this. These are the six that do the heavy lifting.">Vinte e oito serviços da AWS fazem isso rodar. Estes são os seis que carregam o peso.</p>
+  </div>
+  <div class="grade g3" id="pecas"></div>
+
+  <div class="nota" style="margin-top:20px" data-en="<b>Nothing stays on.</b> The system is <span class='t' data-d='Serverless means you write the code and the cloud provider runs it only when something calls it. There is no machine of yours sitting there waiting.'>serverless</span>: it works for about two minutes a day and is billed for those two minutes. A rented server would sit on for 1,440 minutes to work for 2."><b>Nada fica ligado.</b> O sistema é <span class="t" data-d="Serverless quer dizer que você escreve o código e a nuvem o executa só quando algo o chama. Não existe uma máquina sua parada esperando.">serverless</span>: trabalha cerca de dois minutos por dia e é cobrado por esses dois minutos. Um servidor alugado ficaria ligado 1.440 minutos para trabalhar 2.</div>
+</section>
+
+<!-- ====================================================== 3. A SACADA -->
+<section class="painel" id="p-sacada" role="tabpanel" hidden>
+  <div class="cabeca">
+    <div class="ord" data-en="THE INSIGHT">A SACADA</div>
+    <h2 data-en="The star gives the feeling. The AI gives the subject.">A estrela dá o sentimento. A IA dá o assunto.</h2>
+    <p data-en="This is the part of the project that is not in any tutorial. It took four rounds of tuning to find it.">Esta é a parte do projeto que não está em tutorial nenhum. Levou quatro rodadas de ajuste até aparecer.</p>
+  </div>
+
+  <div class="grade g2">
+    <div class="carta rev">
+      <h3 style="font-size:19px" data-en="What went wrong">O que estava errado</h3>
+      <p data-en="The sentiment analysis kept returning “neutral” for words inside furious one-star reviews. The word “checkouts” appeared four times, all neutral, in a batch with thirteen one and two-star reviews.">
+        A análise de sentimento insistia em devolver “neutro” para palavras dentro de avaliações
+        furiosas de uma estrela. A palavra “caixas” apareceu quatro vezes, todas neutras, num
+        conjunto com treze avaliações de uma e duas estrelas.</p>
+      <div class="frases" style="border-left-color:var(--ouro)">
+        <p style="color:var(--texto)" data-en="“a store with 22 tills and only 4 of them open”">“uma loja com 22 caixas e só tendo 4 caixas abertos”</p>
+      </div>
+      <p style="margin-bottom:0" data-en="The noun carries no adjective. The analysis measures the feeling stuck to the word, in its immediate context, not the situation the sentence describes. So it comes back neutral, and it is right to.">
+        O substantivo não carrega adjetivo nenhum. A análise mede o sentimento grudado na palavra,
+        no contexto imediato dela, e não a situação que a frase descreve. Então volta neutro, e está
+        certa em voltar.</p>
+    </div>
+
+    <div class="carta rev" style="border-color:var(--ouro)">
+      <h3 style="font-size:19px; color:var(--ouro)" data-en="The fix">A correção</h3>
+      <p data-en="Stop asking the AI for something it cannot know, and ask it only for what it is good at.">
+        Parar de pedir à IA algo que ela não tem como saber, e pedir só aquilo em que ela é boa.</p>
+      <div class="dupla">
+        <div class="cx"><em data-en="The star gives">A ESTRELA DÁ</em>
+          <b style="font-size:21px; color:var(--verde)" data-en="the feeling">o sentimento</b></div>
+        <div class="cx"><em data-en="The AI gives">A IA DÁ</em>
+          <b style="font-size:21px; color:var(--azul)" data-en="the subject">o assunto</b></div>
+      </div>
+      <p style="margin-bottom:0" data-en="The rating is the customer's declared opinion about the whole experience. The AI only names what they were talking about. Each does what it actually knows.">
+        A nota é a opinião declarada do cliente sobre a experiência inteira. A IA só nomeia sobre o
+        que ele falou. Cada uma faz o que de fato sabe.</p>
+    </div>
+  </div>
+
+  <div class="cabeca" style="margin-top:44px">
+    <h3 data-en="And then: how much is a rating worth?">E então: quanto vale uma nota?</h3>
+    <p data-en="Click to switch between the two businesses and watch what changes. Same system, same screen.">Clique para alternar entre os dois negócios e veja o que muda. Mesmo sistema, mesma tela.</p>
+  </div>
+
+  <div class="acoes" style="margin-bottom:16px; margin-top:0">
+    <button class="bt vazio" id="bPad" data-en="Bakery · 2 reviews">Padaria · 2 avaliações</button>
+    <button class="bt vazio" id="bRede" data-en="Chain · 800 reviews">Rede · 800 avaliações</button>
+  </div>
+
+  <div class="comp">
+    <div class="pn">
+      <div class="pn-topo"><b id="pnNome">Padaria Aurora</b><span id="pnQtd">2 avaliações</span></div>
+      <div class="pn-corpo">
+        <div class="estrelas" id="pnEstrelas"></div>
+        <div class="dupla">
+          <div class="cx crua"><em data-en="Raw average">MÉDIA CRUA</em><b id="pnCrua">5,00</b></div>
+          <div class="cx just"><em data-en="Adjusted">AJUSTADA</em><b id="pnJusta">4,27</b></div>
+        </div>
+        <div class="leg"><span data-en="Apparent satisfaction">Satisfação aparente</span><b id="pnApar">100%</b></div>
+        <div class="medidor"><i id="pnBarApar" style="background:var(--mudo)"></i></div>
+        <div class="leg"><span data-en="Floor it actually sustains">Piso que de fato sustenta</span><b id="pnPiso" style="color:var(--ouro)">34%</b></div>
+        <div class="medidor"><i id="pnBarPiso" style="background:var(--ouro)"></i></div>
+        <div class="vered" id="pnVered"></div>
+      </div>
+    </div>
+
+    <div class="pn">
+      <div class="pn-topo"><b data-en="What customers talked about">Sobre o que os clientes falaram</b></div>
+      <div class="pn-corpo">
+        <div id="pnAsp"></div>
+        <div class="vered" data-en="Click a bar to read the real sentences behind the number. That is the point: every number opens into the text that produced it.">
+          Clique numa barra para ler as frases reais por trás do número. É esse o ponto: todo número
+          abre no texto que o produziu.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="nota" style="margin-top:20px" data-en="<b>Why 4.27 and not 5.00.</b> The adjusted rating pulls a small sample toward the sector average, in proportion to how small it is. With 2 reviews the pull is strong; with 800 it is almost nothing. The floor comes from the <span class='t' data-d='A statistical calculation that answers: given what I observed, what is the lowest value I can defend with 95% confidence? With 2 out of 2 positives, that floor is 34%.'>Wilson interval</span>, which answers how much of that apparent satisfaction survives scrutiny.">
+    <b>Por que 4,27 e não 5,00.</b> A nota ajustada puxa a amostra pequena na direção da média do
+    setor, na proporção do quanto ela é pequena. Com 2 avaliações o puxão é forte; com 800 é quase
+    nada. O piso vem do <span class="t" data-d="Um cálculo estatístico que responde: dado o que observei, qual é o menor valor que consigo defender com 95% de confiança? Com 2 positivas em 2, esse piso é 34%.">intervalo de Wilson</span>, que responde quanto daquela satisfação aparente sobrevive ao escrutínio.</div>
+</section>
+
+<!-- ===================================================== 4. QUANTO CUSTA -->
+<section class="painel" id="p-custo" role="tabpanel" hidden>
+  <div class="cabeca">
+    <div class="ord" data-en="WHAT IT COSTS">QUANTO CUSTA</div>
+    <h2 data-en="Two dollars a month, and most of it is rent">Dois dólares por mês, e quase tudo é aluguel</h2>
+    <p data-en="These are the real numbers from the account that ran this project, not an estimate.">Estes são os números reais da conta que rodou este projeto, não uma estimativa.</p>
+  </div>
+
+  <div class="grade g2">
+    <div class="carta rev">
+      <h3 style="font-size:19px" data-en="The real bill">A conta real</h3>
+      <table class="ct">
+        <tr><td data-en="Encryption key">Chave de criptografia</td><td>US$ 1,00</td></tr>
+        <tr><td data-en="Secret with the API keys">Segredo com as chaves de API</td><td>US$ 0,40</td></tr>
+        <tr><td data-en="Data catalogue">Catálogo de dados</td><td>US$ 0,29</td></tr>
+        <tr><td data-en="Everything else, by usage">Todo o resto, por uso</td><td data-en="cents">centavos</td></tr>
+        <tr class="tot"><td data-en="Per month">Por mês</td><td>≈ US$ 2,00</td></tr>
+      </table>
+      <div class="nota" data-en="<b>85% is fixed rent.</b> Those three lines charge for existing, not for running. The AI itself, translation and subject analysis, came out in cents."><b>85% é mensalidade fixa.</b> Essas três linhas cobram por existir, não por rodar. A IA em si, tradução e análise de assunto, saiu por centavos.</div>
+    </div>
+
+    <div class="carta rev">
+      <h3 style="font-size:19px" data-en="The surprise">A surpresa</h3>
+      <p data-en="The cost of this project is not in the cloud. It is in the data.">
+        O custo deste projeto não está na nuvem. Está nos dados.</p>
+      <table class="ct">
+        <tr><td data-en="AWS infrastructure">Infraestrutura AWS</td><td>US$ 2,00</td></tr>
+        <tr><td data-en="Review collection, free tier">Coleta de avaliações, plano gratuito</td><td>US$ 0,00</td></tr>
+        <tr class="tot"><td data-en="Up to 8 businesses">Até 8 negócios</td><td>US$ 2,00</td></tr>
+      </table>
+      <p style="margin:15px 0 0" data-en="The free plan of the review source allows 250 searches a month. Each business consumes one a day, so eight fit. The ninth jumps the bill to US$ 25 a month, more than ten times the entire AWS bill.">
+        O plano gratuito da fonte de avaliações dá 250 buscas por mês. Cada negócio consome uma por
+        dia, então cabem oito. O nono salta a conta para US$ 25 por mês, mais de dez vezes a fatura
+        inteira da AWS.</p>
+    </div>
+  </div>
+
+  <div class="cabeca" style="margin-top:44px">
+    <h3 data-en="And if it had to serve a real company?">E se tivesse que atender uma empresa de verdade?</h3>
+    <p data-en="Drag and see what the architecture would cost at volume. Order-of-magnitude estimates for North Virginia, not a quote.">Arraste e veja quanto a arquitetura custaria em volume. Estimativas de ordem de grandeza para a região Norte da Virgínia, não uma cotação.</p>
+  </div>
+
+  <div class="carta volume">
+    <div class="cab2">
+      <b data-en="Reviews analysed per day">Avaliações analisadas por dia</b>
+      <b id="cVol">60</b>
+    </div>
+    <div class="trilha" id="trilha">
+      <div class="base"></div><div class="cheio" id="cCheio"></div>
+      <div class="marca" style="left:0"></div><div class="marca" style="left:33.333%"></div>
+      <div class="marca" style="left:66.666%"></div><div class="marca" style="left:100%"></div>
+      <div class="bola" id="cBola"></div>
+      <input type="range" id="cRange" min="0" max="3" step="1" value="0"
+        aria-label="Avaliações analisadas por dia">
+    </div>
+    <div class="escalas" id="cEscalas">
+      <span class="on" data-en="One business">Um negócio</span>
+      <span data-en="Small chain">Rede pequena</span>
+      <span data-en="Medium">Média</span>
+      <span data-en="Large">Grande</span>
+    </div>
+    <table class="ct" id="cTabela" style="margin-top:18px"></table>
+    <div class="nota" id="cNota"></div>
+  </div>
+</section>
+
+<!-- ============================================= 5. O QUE DECIDI E POR QUÊ -->
+<section class="painel" id="p-decisoes" role="tabpanel" hidden>
+  <div class="cabeca">
+    <div class="ord" data-en="DECISIONS">O QUE DECIDI E POR QUÊ</div>
+    <h2 data-en="Every choice had an alternative that lost">Toda escolha teve uma alternativa que perdeu</h2>
+    <p data-en="A project is not a list of services. It is a sequence of decisions, each with something given up.">Um projeto não é uma lista de serviços. É uma sequência de decisões, cada uma com algo abandonado.</p>
+  </div>
+
+  <div class="grade g2" id="decs"></div>
+
+  <div class="cabeca" style="margin-top:46px">
+    <div class="ord" style="color:var(--terra)" data-en="WHAT DID NOT WORK">O QUE NÃO DEU CERTO</div>
+    <h2 data-en="The generative layer never ran">A camada generativa nunca rodou</h2>
+  </div>
+
+  <div class="carta rev" style="border-color:var(--terra)">
+    <p data-en="The plan included a daily executive summary written by a language model, narrated in a natural voice, plus a chat you could ask questions in plain Portuguese. The guardrail was configured, the vector store was chosen, the functions were written.">
+      O plano incluía um resumo executivo diário escrito por um modelo de linguagem, narrado em voz
+      natural, e um chat para perguntar em português. O filtro de segurança foi configurado, o banco
+      de vetores foi escolhido, as funções foram escritas.</p>
+    <p data-en="Then every model call started returning error 429. Checking the service quotas showed why: the account had its on-demand inference quota applied at <b>zero</b>, for every model, from every vendor, all marked as non-adjustable. Batch quotas were normal, which proved the block was account-wide and not regional. A support case went unanswered for three weeks.">
+      Aí toda chamada a modelo passou a devolver erro 429. Conferindo as cotas do serviço apareceu o
+      motivo: a conta estava com a cota de inferência sob demanda aplicada em <b>zero</b>, para
+      todos os modelos, de todos os fornecedores, todas marcadas como não ajustáveis. As cotas em
+      lote estavam normais, o que provou que o bloqueio era da conta e não da região. Um chamado ao
+      suporte ficou três semanas sem resposta.</p>
+    <div class="nota" style="border-left-color:var(--verde)" data-en="<b>And the rest kept running.</b> Collection, analysis, orchestration, dashboard, the analytics layer and monitoring do not depend on that model. The generative layer was deliberately kept off the data path, exactly so that a failure there would not take the system down. It was the right call, tested by an accident.">
+      <b>E o resto continuou rodando.</b> Coleta, análise, orquestração, painel, camada analítica e
+      monitoramento não dependem daquele modelo. A camada generativa foi mantida de propósito fora
+      do caminho do dado, justamente para que uma falha ali não derrubasse o sistema. Foi a decisão
+      certa, testada por acidente.</div>
+    <p style="margin:15px 0 0; font-size:14px; color:var(--mudo)" data-en="Adding it later would be two new states in the orchestration, after the analysis. Nothing else would change.">
+      Acrescentá-la depois seria incluir dois estados novos na orquestração, depois da análise. Nada
+      mais mudaria.</p>
+  </div>
+</section>
+
+<!-- ========================================================= 6. OPINIÃO -->
+<section class="painel" id="p-opiniao" role="tabpanel" hidden>
+  <div class="opin">
+    <h2 data-en="Share your opinion<br>about the project">Compartilhe a sua opinião<br>sobre o projeto</h2>
+    <p data-en="Through the LinkedIn comments or by email. Any feedback helps me improve this project and the next ones.">
+      Pelo comentário do LinkedIn ou por e-mail. Qualquer retorno me ajuda a melhorar este projeto
+      e os próximos.</p>
+    <div class="acoes">
+      <a class="bt" href="https://www.linkedin.com/in/eduardo-felipe-22756a37a" target="_blank" rel="noopener">
+        <svg class="ico" viewBox="0 0 24 24" style="width:17px;height:17px"><rect x="2" y="9" width="4" height="12" rx="1"/><circle cx="4" cy="4.5" r="2"/><path d="M10 21V9m0 4.5A4.5 4.5 0 0118 13.5V21"/></svg>
+        <span data-en="Comment on LinkedIn">Comentar no LinkedIn</span></a>
+      <a class="bt vazio" href="mailto:efsm2008.2604@gmail.com?subject=Projeto%20Delphi">
+        <svg class="ico" viewBox="0 0 24 24" style="width:17px;height:17px"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 7l10 7 10-7"/></svg>
+        <span data-en="Send an email">Mandar e-mail</span></a>
+    </div>
+  </div>
+
+  <div class="cabeca" style="margin-top:46px">
+    <h3 data-en="Want the details?">Quer os detalhes?</h3>
+    <p data-en="The repository has the code of the five functions, the seven infrastructure templates, the deploy and teardown scripts, and documentation in fifteen sections, including the traps that only show up when you build it for real.">
+      O repositório tem o código das cinco funções, os sete modelos de infraestrutura, os scripts de
+      implantar e derrubar, e a documentação em quinze seções, incluindo as armadilhas que só
+      aparecem quando se constrói de verdade.</p>
+    <div class="acoes">
+      <a class="bt vazio" href="https://github.com/edu-miranda/Delphi-Reputation-Monitor-AWS" target="_blank" rel="noopener">
+        <svg class="ico" viewBox="0 0 24 24" style="width:17px;height:17px"><path d="M9 6l-6 6 6 6M15 6l6 6-6 6"/></svg>
+        <span data-en="Code on GitHub">Código no GitHub</span></a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="pe"><div class="env">
+  <div class="credito">
+    <span>Eduardo Felipe Sequeira Miranda · AWS Certified Cloud Practitioner</span>
+    <span data-en="Built on AWS, documented in the open, and taken down after publishing.">Feito na AWS, documentado em aberto, e derrubado depois de publicado.</span>
+  </div>
+</div></footer>
+</div>
+<script>
+"use strict";
+const $ = (q,r=document)=>r.querySelector(q);
+const $$ = (q,r=document)=>[...r.querySelectorAll(q)];
+const esc = t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const QUIETO = matchMedia("(prefers-reduced-motion:reduce)").matches;
+
+/* ================================================================ ícones */
+const ICO = {
+  relogio:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  ramo:'<circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="9" r="2.2"/><path d="M6 8.2v7.6M18 11.2c0 3.2-2.6 5.8-5.8 5.8H9"/>',
+  raio:'<path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/>',
+  chip:'<rect x="4" y="4" width="16" height="16" rx="2.5"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/>',
+  banco:'<ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  cadeado:'<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/>',
+  livro:'<path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/>',
+  etiqueta:'<path d="M20.6 13.4l-7.2 7.2a2 2 0 01-2.8 0l-7.2-7.2A2 2 0 013 12V4a2 2 0 012-2h8a2 2 0 011.4.6l6.2 6.2a2 2 0 010 2.8z"/><circle cx="7.6" cy="7.6" r="1.2"/>',
+  balanca:'<path d="M12 4v16M7 20h10M4 8h16"/><path d="M4 8l-2 5.5a3.4 3.4 0 006.8 0L7 8M17 8l-1.8 5.5a3.4 3.4 0 006.8 0L20 8"/>',
+  estrela:'<path d="M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.5-5.9-3.1-5.9 3.1 1.2-6.5L2.5 9.5l6.6-.9z"/>'
+};
+const svgIco = (n,attrs="",cls="")=>`<svg class="ico ${cls}" viewBox="0 0 24 24" ${attrs}>${ICO[n]}</svg>`;
+
+/* ================================================================== abas */
+const ABAS = [
+  ["problema","O problema","The problem"],
+  ["como","Como funciona","How it works"],
+  ["sacada","A sacada","The insight"],
+  ["custo","Quanto custa","What it costs"],
+  ["decisoes","Decisões","Decisions"],
+  ["opiniao","Opinião","Your opinion"],
+];
+let EN = false;
+const T = (pt,en)=>EN?en:pt;
+
+const nav = $("#abas"), aroAba = $("#aroAba");
+nav.insertAdjacentHTML("beforeend", ABAS.map(([id,pt,en],i)=>
+  `<button class="aba" role="tab" data-p="${id}" data-en="${en}" aria-selected="${i===0}">${pt}</button>`).join(""));
+
+function porAro(){
+  const b = $(".aba[aria-selected=true]", nav); if(!b) return;
+  aroAba.style.left = b.offsetLeft+"px";
+  aroAba.style.width = b.offsetWidth+"px";
+}
+function irPara(id, rolar){
+  $$(".painel").forEach(s=>s.hidden = s.id !== "p-"+id);
+  $$(".aba").forEach(b=>b.setAttribute("aria-selected", b.dataset.p===id));
+  porAro();
+  if (id === "como") diagrama.reiniciar();
+  if (rolar){
+    // leva ao começo do conteúdo, logo abaixo do topo, e não à página inteira
+    const alvoY = $("main").offsetTop - $("header.topo").offsetHeight - 14;
+    scrollTo({top:Math.max(0,alvoY), behavior:QUIETO?"auto":"smooth"});
+  }
+  history.replaceState(null,"","#"+id);
+  revelar();
+}
+nav.addEventListener("click", e=>{
+  const b = e.target.closest(".aba");
+  if (b){ irPara(b.dataset.p, true); b.blur(); }
+});
+addEventListener("resize", porAro);
+$("#btComo").addEventListener("click", e=>{
+  const b = e.currentTarget;
+  if (!b.classList.contains("go")){
+    b.classList.add("go"); b.blur();
+    setTimeout(()=>b.classList.remove("go"), 900);
+  }
+  setTimeout(()=>irPara("como", true), 320);
+});
+
+/* =============================================================== idioma */
+const bolaIdioma = $("#bolaIdioma"), rotIdioma = $("#rotIdioma"), swi = $("#btIdioma");
+function porBola(){
+  const tr = $(".trilho", swi), L = tr.clientWidth, K = bolaIdioma.offsetWidth;
+  bolaIdioma.style.left = (EN ? 5 : L-K-5)+"px";
+  rotIdioma.textContent = EN ? "EN" : "PT";
+  rotIdioma.style.paddingLeft  = EN ? (K+4)+"px" : "0";
+  rotIdioma.style.paddingRight = EN ? "0" : (K+4)+"px";
+}
+function trocarIdioma(){
+  EN = !EN;
+  document.documentElement.lang = EN ? "en" : "pt-BR";
+  swi.setAttribute("aria-label", EN ? "Mudar para português" : "Switch to English");
+  $$("[data-en]").forEach(el=>{
+    if (el.dataset.pt === undefined) el.dataset.pt = el.innerHTML;
+    el.innerHTML = EN ? el.dataset.en : el.dataset.pt;
+  });
+  porBola(); porAro();
+  montarFaz(); montarPecas(); montarDecisoes(); painel(ATUAL); custo();
+  diagrama.pintar(); pintarNums();
+}
+swi.addEventListener("click", ()=>{ trocarIdioma(); swi.blur(); });
+requestAnimationFrame(porBola);
+
+/* ================================================================ esfera */
+(function(){
+  const cv = $("#esfera"); if(!cv) return;
+  const cx = cv.getContext("2d");
+  const hero = $("#hero"), alvo = $(".alvo", hero);
+  let L=0, A=0;
+  const N=110, P=[];
+  for(let i=0;i<N;i++){
+    const y=1-(i/(N-1))*2, r=Math.sqrt(Math.max(0,1-y*y)), th=Math.PI*(3-Math.sqrt(5))*i;
+    P.push({x:Math.cos(th)*r, y, z:Math.sin(th)*r,
+      ax:Math.random()*2-1, ay:Math.random()*2-1, az:Math.random()*2-1, e:1.4+Math.random()*1.6});
+  }
+  const pares=[];
+  for(let i=0;i<N;i++) for(let j=i+1;j<N;j++){
+    const d=Math.hypot(P[i].x-P[j].x,P[i].y-P[j].y,P[i].z-P[j].z);
+    if(d<.42) pares.push([i,j,d]);
+  }
+  function medir(){
+    const r = cv.getBoundingClientRect(); if(!r.width) return false;
+    const dpr = Math.min(devicePixelRatio||1, 2);
+    cv.width = r.width*dpr; cv.height = r.height*dpr;
+    cx.setTransform(dpr,0,0,dpr,0,0); L=r.width; A=r.height; return true;
+  }
+  addEventListener("resize", medir);
+  let t=0;
+  (function laco(){
+    if(!L && !medir()){ requestAnimationFrame(laco); return; }
+    t += 1/60;
+    const ch=Math.min(1,t/2.2), e=ch*ch*(3-2*ch), a=QUIETO?0:t*.17;
+    let ox=L/2, oy=A*.63, R=Math.min(L*.23, A*.27);
+    const hr=hero.getBoundingClientRect(), v=alvo.getBoundingClientRect();
+    if(v.height>20){ oy = v.top-hr.top + v.height/2; R = Math.min(L*.23, v.height*.46); }
+    const sa=Math.sin(a), ca=Math.cos(a);
+    const pt = P.map(p=>{
+      const sx=p.x*e+p.ax*2.3*(1-e), sy=p.y*e+p.ay*2.3*(1-e), sz=p.z*e+p.az*2.3*(1-e);
+      const rx=sx*ca-sz*sa, rz=sx*sa+sz*ca, s=R*(1+rz*.2);
+      return {X:ox+rx*s, Y:oy+sy*s, z:rz};
+    });
+    cx.clearRect(0,0,L,A);
+    const curto = L<340; cx.lineWidth = 1;
+    for(let i=0;i<pares.length;i+=(curto?2:1)){
+      const [ia,ib,d]=pares[i], a1=pt[ia], b1=pt[ib];
+      const op=(1-d/.42)*.95*e*(((a1.z+b1.z)/2+1)/2*.75+.25);
+      if(op<=.02) continue;
+      cx.strokeStyle = "rgba(235,205,120,"+op.toFixed(3)+")";
+      cx.beginPath(); cx.moveTo(a1.X,a1.Y); cx.lineTo(b1.X,b1.Y); cx.stroke();
+    }
+    pt.forEach((p,i)=>{
+      const prof=(p.z+1)/2, op=(.35+prof*.6)*(.25+e*.75), r=P[i].e*(.75+prof*.55);
+      if(prof>.72){ cx.beginPath(); cx.arc(p.X,p.Y,r*2.6,0,7);
+        cx.fillStyle="rgba(230,196,92,"+(op*.13).toFixed(3)+")"; cx.fill(); }
+      cx.beginPath(); cx.arc(p.X,p.Y,r,0,7);
+      cx.fillStyle = "rgba(250,235,180,"+op.toFixed(3)+")"; cx.fill();
+    });
+    requestAnimationFrame(laco);
+  })();
+})();
+
+/* ================================================= cartões que abrem */
+(function(){
+  const hero = $("#hero"), cards = $$(".fcard", hero);
+  const movel = ()=>innerWidth<=620;
+  function fecha(c){
+    c.classList.remove("aberto"); c.style.top=""; c.style.maxHeight="";
+    hero.classList.toggle("aberto", cards.some(x=>x.classList.contains("aberto")));
+  }
+  function fechaTodos(){ cards.forEach(c=>{ if(c.classList.contains("aberto")) fecha(c); }); }
+  function alturaAberto(c){
+    const antes = c.getAttribute("style")||"";
+    c.style.transition="none"; c.classList.add("aberto"); c.style.maxHeight="none";
+    const alt = c.scrollHeight;
+    c.classList.remove("aberto"); c.setAttribute("style", antes); void c.offsetHeight;
+    return alt;
+  }
+  function abre(c){
+    fechaTodos();
+    if(movel()){ c.classList.add("aberto"); hero.classList.add("aberto"); return; }
+    const topoAntes = c.offsetTop, alt = alturaAberto(c);
+    const hr = hero.getBoundingClientRect();
+    const pr = (c.offsetParent||hero).getBoundingClientRect();
+    const palcoTopo = pr.top - hr.top;
+    const cabe = Math.min(alt, hr.height-28);
+    const minT = 14-palcoTopo, maxT = hr.height-14-cabe-palcoTopo;
+    c.style.maxHeight = cabe+"px";
+    c.style.top = Math.max(minT, Math.min(topoAntes, maxT))+"px";
+    c.classList.add("aberto"); hero.classList.add("aberto");
+  }
+  cards.forEach(c=>{
+    c.addEventListener("click", e=>{
+      e.stopPropagation();
+      if(c.classList.contains("aberto")) fecha(c); else abre(c);
+      c.blur();
+    });
+    c.addEventListener("keydown", e=>{
+      if(e.key==="Enter"||e.key===" "){ e.preventDefault(); c.click(); }
+    });
+  });
+  hero.addEventListener("click", e=>{ if(!e.target.closest(".fcard")) fechaTodos(); });
+  addEventListener("keydown", e=>{ if(e.key==="Escape") fechaTodos(); });
+  addEventListener("resize", fechaTodos);
+})();
+
+/* ============================================= números que sobem do zero */
+const PASSO=1050, PAUSA=150, ENTRADA=230;
+let geracao = 0;
+function pinta(nv,v){
+  const t = nv.dataset.tipo, loc = EN?"en-US":"pt-BR";
+  if(t==="dinheiro"){
+    const i=Math.floor(v/100), c=String(v%100).padStart(2,"0");
+    nv.textContent = "US$ "+i+(EN?".":",")+c;
+  } else if(t==="tempo"){
+    nv.textContent = Math.floor(v/60)+T(" min "," min ")+(v%60)+T(" seg"," sec");
+  } else {
+    nv.textContent = v.toLocaleString(loc);
+  }
+}
+function pintarNums(){ $$("#nums .nv").forEach(nv=>pinta(nv, +nv.dataset.para)); }
+function conta(nv, pronto, g){
+  const de=+nv.dataset.de, para=+nv.dataset.para, t0=performance.now();
+  (function p(now){
+    if(g!==geracao) return;
+    const k=Math.min(1,(now-t0)/PASSO), e=1-Math.pow(1-k,3);
+    pinta(nv, Math.round(de+(para-de)*e));
+    if(k<1) requestAnimationFrame(p); else if(pronto) setTimeout(pronto, PAUSA);
+  })(performance.now());
+}
+function rodaNums(){
+  const g = ++geracao, bl = $$("#nums .nbloco");
+  if(QUIETO){ bl.forEach(b=>{ b.classList.add("ok"); pinta($(".nv",b), +$(".nv",b).dataset.para); }); return; }
+  bl.forEach(b=>{ b.classList.remove("ok"); const nv=$(".nv",b); pinta(nv, +nv.dataset.de); });
+  let i=0;
+  (function prox(){
+    if(g!==geracao || i>=bl.length) return;
+    const b = bl[i++]; b.classList.add("ok");
+    setTimeout(()=>{ if(g===geracao) conta($(".nv",b), prox, g); }, ENTRADA);
+  })();
+}
+let numsRodou = false;
+function dispararNums(){ if(numsRodou) return; numsRodou = true; rodaNums(); }
+if(QUIETO){ dispararNums(); }
+else {
+  new IntersectionObserver(es=>es.forEach(e=>{
+    if(e.isIntersecting) dispararNums();
+  }), {threshold:.01}).observe($("#nums"));
+  // rede de seguranca, só se a fileira já estiver na tela
+  setTimeout(()=>{
+    const r = $("#nums").getBoundingClientRect();
+    if(r.top < innerHeight && r.bottom > 0) dispararNums();
+  }, 3000);
+}
+
+/* =============================================== revelar os cards */
+const olho = new IntersectionObserver(es=>es.forEach(e=>{
+  if(e.isIntersecting){ e.target.classList.add("on"); olho.unobserve(e.target); }
+}), {threshold:.18});
+function revelar(){ $$(".rev:not(.on)").forEach(el=>olho.observe(el)); }
+
+/* ============================ glossário: também no toque e no teclado */
+$$(".t").forEach(el=>{
+  el.setAttribute("tabindex","0");
+  el.setAttribute("role","button");
+  el.addEventListener("click", ()=>{
+    const aberto = el.classList.toggle("vendo");
+    $$(".t").forEach(o=>{ if(o!==el) o.classList.remove("vendo"); });
+    if(aberto) el.focus();
+  });
+  el.addEventListener("keydown", e=>{
+    if(e.key==="Enter"||e.key===" "){ e.preventDefault(); el.click(); }
+    if(e.key==="Escape") el.classList.remove("vendo");
+  });
+});
+document.addEventListener("click", e=>{
+  if(!e.target.closest(".t")) $$(".t.vendo").forEach(o=>o.classList.remove("vendo"));
+});
+
+/* ====================================== esticar a lista no fim */
+(function(){
+  if(QUIETO) return;
+  const alvo = $("#elastico");
+  let desl = 0, solto = null;
+  function aplica(){ alvo.style.transform = desl ? "translateY("+desl+"px)" : ""; }
+  function volta(){
+    clearTimeout(solto);
+    solto = setTimeout(()=>{
+      alvo.style.transition = "transform .42s cubic-bezier(.22,1.2,.4,1)";
+      desl = 0; aplica();
+      setTimeout(()=>{ alvo.style.transition=""; }, 440);
+    }, 90);
+  }
+  addEventListener("wheel", e=>{
+    const topo = scrollY <= 0, fim = scrollY + innerHeight >= document.documentElement.scrollHeight-1;
+    if((topo && e.deltaY<0) || (fim && e.deltaY>0)){
+      alvo.style.transition = "";
+      desl = Math.max(-46, Math.min(46, desl - e.deltaY*.22));
+      aplica(); volta();
+    }
+  }, {passive:true});
+})();
+</script>
+<script>
+"use strict";
+/* ============================================================== diagrama */
+const PASSOS = [
+  ["w1",["n1","n2"],"O relógio dispara","Às 22h, um agendador acorda o sistema. Até este segundo nada estava ligado, e é por isso que custa tão pouco.",
+         "The clock goes off","At 10pm a scheduler wakes the system up. Until this second nothing was running, which is why it costs so little."],
+  ["w2",["n2","n3"],"Cada negócio pelo caminho certo","O orquestrador lê a lista de negócios monitorados e decide: quem tem endereço vai por avaliações, quem é grande demais vai por notícias.",
+         "Each business down the right path","The orchestrator reads the list of monitored businesses and decides: those with an address go through reviews, those too big go through news."],
+  ["w3",["n3","n4"],"Busca o que foi publicado","Os coletores pedem às fontes externas as avaliações mais recentes, usando chaves guardadas num cofre que só eles abrem.",
+         "Fetches what was published","The collectors ask the external sources for the most recent reviews, using keys kept in a vault only they can open."],
+  ["w4",["n4","n5"],"Guarda o original primeiro","Antes de qualquer análise, o texto cru é arquivado. Assim, amanhã dá para reanalisar tudo com um método melhor, sem precisar coletar de novo.",
+         "Keeps the original first","Before any analysis, the raw text is archived. That way everything can be re-analysed tomorrow with a better method, without collecting again."],
+  ["w5",["n5","n6"],"Traduz para o inglês","Não é escolha, é imposição da ferramenta: a análise por assunto só aceita inglês. O texto é traduzido e segue.",
+         "Translates to English","Not a choice, a tool constraint: subject analysis only accepts English. The text is translated and moves on."],
+  ["w6",["n6","n7"],"Descobre o assunto e faz a conta","A IA nomeia sobre o que a pessoa falou. O sentimento vem da estrela que ela deu. E a nota é corrigida para o tamanho da amostra.",
+         "Finds the subject and does the maths","The AI names what the person was talking about. The feeling comes from the star they gave. And the rating is corrected for sample size."],
+  ["w7",["n7","n8"],"Vira número na tela","O resultado aparece no painel, com as frases reais atrás de cada número. Quem abre vê a nota do dia e o que a puxou para baixo.",
+         "Becomes a number on screen","The result shows up on the dashboard, with the real sentences behind each number. Whoever opens it sees the day's rating and what pulled it down."],
+];
+const diagrama = (()=>{
+  let i=0, tocando=true, timer=null, anim=null;
+  const titulo=$("#pTitulo"), texto=$("#pTexto"), barra=$("#pBarra"), icT=$("#icTocar");
+  const PAUSA_SVG='<path d="M9 5v14M15 5v14"/>', PLAY_SVG='<path d="M7 4.5v15l12-7.5z"/>';
+  function pintar(){
+    const [fio,nos,pt,pp,et,ep] = PASSOS[i];
+    $$(".fio").forEach(f=>f.classList.remove("aceso"));
+    $$(".no").forEach(n=>n.classList.remove("aceso"));
+    $("#"+fio).classList.add("aceso");
+    nos.forEach(n=>$("#"+n).classList.add("aceso"));
+    titulo.textContent = T(pt,et);
+    texto.textContent  = T(pp,ep);
+    barra.style.width = ((i+1)/PASSOS.length*100)+"%";
+    correr($("#"+fio));
+  }
+  function correr(caminho){
+    if(anim) cancelAnimationFrame(anim);
+    const b=$("#bolinha"), h=$("#halo"), L=caminho.getTotalLength();
+    const dur = QUIETO ? 1 : 850, t0 = performance.now();
+    (function passo(t){
+      const k=Math.min(1,(t-t0)/dur), p=caminho.getPointAtLength(L*k);
+      [b,h].forEach(c=>{ c.setAttribute("cx",p.x); c.setAttribute("cy",p.y); });
+      b.style.opacity = 1; h.style.opacity = .25*(1-k);
+      if(k<1) anim = requestAnimationFrame(passo); else b.style.opacity = 0;
+    })(t0);
+  }
+  function agenda(){ clearTimeout(timer); if(tocando && !QUIETO) timer=setTimeout(()=>ir(1), 4200); }
+  function ir(d){ i=(i+d+PASSOS.length)%PASSOS.length; pintar(); agenda(); }
+  $("#cProx").onclick = e=>{ ir(1); e.currentTarget.blur(); };
+  $("#cAnt").onclick  = e=>{ ir(-1); e.currentTarget.blur(); };
+  $("#cTocar").onclick = e=>{
+    tocando = !tocando;
+    icT.innerHTML = tocando ? PAUSA_SVG : PLAY_SVG;
+    e.currentTarget.setAttribute("aria-label", tocando ? T("Pausar","Pause") : T("Tocar","Play"));
+    agenda(); e.currentTarget.blur();
+  };
+  pintar(); agenda();
+  return { pintar, reiniciar(){ i=0; pintar(); agenda(); } };
+})();
+
+let jaMontou = false;   // depois da primeira montagem, nao desfoca de novo
+const classeRev = ()=> jaMontou ? "carta rev on" : "carta rev";
+
+/* ================================================= o que o Delphi faz */
+const FAZ = [
+  ["livro","Lê por você","Reads for you",
+   "Todo dia às 22h ele coleta o que foi publicado e guarda o texto original, para poder reanalisar depois com um método melhor.",
+   "Every day at 10pm it collects what was published and keeps the original text, so it can be re-analysed later with a better method."],
+  ["etiqueta","Separa por assunto","Sorts by subject",
+   "Ele descobre sobre o que o cliente falou: preço, fila de caixa, prateleira vazia, banheiro. Não um humor geral, um assunto com nome.",
+   "It finds what the customer was talking about: price, checkout queue, empty shelf, bathroom. Not a general mood, a named subject."],
+  ["balanca","Diz quanto confiar","Says how much to trust",
+   "Quando há poucas avaliações, mostra a nota corrigida ao lado da crua, e explica em texto por que elas diferem.",
+   "When there are few reviews it shows the corrected rating next to the raw one, and explains in plain words why they differ."],
+];
+function montarFaz(){
+  $("#faz").innerHTML = FAZ.map(([ic,pt,en,dp,de])=>
+    `<div class="${classeRev()}"><span style="color:var(--ouro); display:block">${svgIco(ic,'style="width:25px;height:25px"')}</span>
+      <h3 style="font-size:18px; margin:11px 0 7px">${esc(T(pt,en))}</h3>
+      <p style="font-size:14.5px; color:var(--mudo); margin:0">${esc(T(dp,de))}</p></div>`).join("");
+  revelar();
+}
+
+/* ================================================================ peças */
+const PECAS = [
+  ["relogio","Agendador","Scheduler","Acorda o sistema no horário certo, no fuso certo. É um despertador que não esquece.","Wakes the system at the right time, in the right time zone. An alarm clock that never forgets."],
+  ["ramo","Orquestrador","Orchestrator","Guarda o resultado de cada etapa e entrega na seguinte. Se uma falhar, tenta de novo sozinho e desvia só aquele negócio.","Holds each step's result and hands it to the next. If one fails, it retries on its own and sidesteps only that business."],
+  ["raio","Funções","Functions","Pedaços pequenos de código que só existem enquanto rodam. Nenhuma máquina fica parada esperando.","Small pieces of code that only exist while running. No machine sits there waiting."],
+  ["chip","Análise de texto","Text analysis","Lê a avaliação e diz sobre o que a pessoa falou. Não adivinha o humor dela, isso vem da estrela.","Reads the review and says what the person talked about. It does not guess their mood; that comes from the star."],
+  ["banco","Banco e arquivo","Database and archive","Um banco devolve os números em milissegundos; um arquivo guarda o texto cru, barato, para sempre.","A database returns numbers in milliseconds; an archive keeps the raw text, cheaply, forever."],
+  ["cadeado","Porta e cofre","Door and vault","O painel exige login, as chaves ficam num cofre, e tudo é cifrado com uma chave que só este projeto usa.","The dashboard requires login, the keys live in a vault, and everything is encrypted with a key only this project uses."],
+];
+function montarPecas(){
+  $("#pecas").innerHTML = PECAS.map(([ic,pt,en,dp,de])=>
+    `<div class="${classeRev()}"><span style="color:var(--ouro); display:block">${svgIco(ic,'style="width:24px;height:24px"')}</span>
+      <h3 style="font-size:17px; margin:10px 0 6px">${esc(T(pt,en))}</h3>
+      <p style="font-size:14px; color:var(--mudo); margin:0">${esc(T(dp,de))}</p></div>`).join("");
+  revelar();
+}
+
+/* ============================================================ decisões */
+const DEC = [
+  ["A estrela dá o sentimento","The star gives the feeling",
+   "Confiar no sentimento que a IA devolve para cada palavra","Trusting the sentiment the AI returns for each word",
+   "Substantivo sem adjetivo volta neutro, mesmo dentro de uma avaliação de uma estrela. A nota é a opinião declarada sobre a experiência inteira.",
+   "A noun with no adjective comes back neutral, even inside a one-star review. The rating is the declared opinion about the whole experience."],
+  ["Mostrar os dois números","Showing both numbers",
+   "Exibir só a média, ou esconder quando há pouco dado","Showing only the average, or hiding it when data is thin",
+   "Com duas avaliações, a média simples é 5,00 e não significa nada. Os dois números juntos, com a explicação ao lado, informam mais do que qualquer um sozinho.",
+   "With two reviews the simple average is 5.00 and means nothing. Both numbers together, with the explanation beside them, say more than either alone."],
+  ["Dois caminhos, por porte","Two paths, by size",
+   "Monitorar notícias para todo mundo, que era o plano original","Monitoring news for everyone, which was the original plan",
+   "Buscar um mercado de bairro na imprensa devolve zero. E texto de imprensa é descritivo, não opinativo: a análise voltava sem nada positivo nem negativo.",
+   "Searching a corner shop in the press returns nothing. And press text is descriptive, not opinionated: the analysis came back with nothing positive or negative."],
+  ["Guardar o texto cru","Keeping the raw text",
+   "Guardar só os números já calculados","Keeping only the computed numbers",
+   "Arquivo é barato; coleta não é. Guardando o original, dá para reanalisar tudo com um método melhor sem gastar cota de API de novo.",
+   "Storage is cheap; collection is not. Keeping the original means everything can be re-analysed with a better method without spending API quota again."],
+];
+function montarDecisoes(){
+  $("#decs").innerHTML = DEC.map(([ep,ee,vp,ve,pp,pe])=>
+    `<div class="${classeRev()}">
+       <h3 style="font-size:18px; color:var(--ouro)">${esc(T(ep,ee))}</h3>
+       <p style="font-size:13px; color:var(--mudo); margin:6px 0 11px">
+         <b style="color:var(--terra)">${esc(T("Em vez de","Instead of"))}:</b> ${esc(T(vp,ve))}</p>
+       <p style="margin:0; font-size:14.5px">${esc(T(pp,pe))}</p></div>`).join("");
+  revelar();
+}
+</script>
+<script>
+"use strict";
+/* ====================================================== painéis comparados */
+const CASOS = {
+  padaria:{
+    nome:"Padaria Aurora", nomeEn:"Aurora Bakery",
+    qtd:2, cheias:5, crua:"5,00", justa:"4,27", apar:100, piso:34,
+    vered:["Duas pessoas elogiaram, e nada indica o contrário. Mas <b>duas opiniões não sustentam um cinco</b>: o piso diz que, com 95% de confiança, a satisfação real pode ser de apenas 34%.",
+           "Two people praised it, and nothing suggests otherwise. But <b>two opinions do not hold up a five</b>: the floor says that, with 95% confidence, real satisfaction could be as low as 34%."],
+    asp:[["atendimento","service",2,0,
+          ["Pão quentinho e o atendimento é sempre atencioso.","Melhor sonho do bairro, e a moça do caixa é muito simpática."],
+          ["Fresh bread and the service is always attentive.","Best doughnut around, and the lady at the till is very kind."]]]
+  },
+  rede:{
+    nome:"Rede regional", nomeEn:"Regional chain",
+    qtd:800, cheias:4, crua:"4,10", justa:"4,10", apar:73, piso:70,
+    vered:["Com 800 avaliações a correção quase não é sentida, e o piso fica colado no valor aparente. <b>Aqui o número pode ser levado a sério</b>, e a conversa passa a ser sobre os assuntos.",
+           "With 800 reviews the correction is barely felt, and the floor sits right next to the apparent value. <b>Here the number can be taken seriously</b>, and the conversation moves to the subjects."],
+    asp:[["fila de caixa","checkout queue",6,182,
+          ["Uma loja com 22 caixas e só tendo 4 caixas abertos.","Fila enorme num sábado de manhã, sempre."],
+          ["A store with 22 tills and only 4 of them open.","Huge queue on a Saturday morning, every time."]],
+         ["preço","price",41,96,
+          ["Preço bom na feira, mas a carne subiu demais.","Caro em comparação com o concorrente da esquina."],
+          ["Good prices in produce, but the meat went up too much.","Expensive compared to the competitor round the corner."]],
+         ["prateleira","shelf",8,74,
+          ["Faltando produto básico no meio da semana.","Prateleira de laticínios vazia de novo."],
+          ["Basic items missing midweek.","Dairy shelf empty again."]],
+         ["atendimento","service",120,38,
+          ["Funcionários atenciosos, me ajudaram a achar tudo.","Equipe sempre educada no hortifrúti."],
+          ["Attentive staff, they helped me find everything.","Always polite in the greengrocery."]]]
+  }
+};
+let ATUAL = "padaria", ABERTO = null;
+
+function painel(qual){
+  ATUAL = qual; ABERTO = null;
+  const c = CASOS[qual];
+  $("#pnNome").textContent = EN ? c.nomeEn : c.nome;
+  $("#pnQtd").textContent  = c.qtd + (EN ? " reviews" : " avaliações");
+  $("#pnEstrelas").innerHTML = [0,1,2,3,4].map(i=>
+    svgIco("estrela", "", i<c.cheias ? "cheia" : "")).join("");
+  $("#pnCrua").textContent = EN ? c.crua.replace(",",".") : c.crua;
+  $("#pnJusta").textContent = EN ? c.justa.replace(",",".") : c.justa;
+  $("#pnApar").textContent = c.apar+"%";
+  $("#pnPiso").textContent = c.piso+"%";
+  $("#pnBarApar").style.width = c.apar+"%";
+  $("#pnBarPiso").style.width = c.piso+"%";
+  $("#pnVered").innerHTML = c.vered[EN?1:0];
+  $("#bPad").classList.toggle("vazio", qual!=="padaria");
+  $("#bRede").classList.toggle("vazio", qual!=="rede");
+  desenharAspectos();
+}
+function desenharAspectos(){
+  const c = CASOS[ATUAL];
+  const max = Math.max(...c.asp.map(a=>a[2]+a[3]));
+  $("#pnAsp").innerHTML = c.asp.map((a,k)=>{
+    const [pt,en,pos,neg] = a, tot = pos+neg, larg = tot/max*100;
+    const fneg = tot ? neg/tot*100 : 0;
+    return `<div class="asp" data-k="${k}" role="button" tabindex="0">
+        <span class="asp-n">${esc(EN?en:pt)}</span>
+        <span class="asp-b" style="width:${larg}%">
+          <i class="neg" style="width:${fneg}%"></i><i class="pos" style="width:${100-fneg}%"></i></span>
+        <span class="asp-c">${tot}</span></div>
+      ${ABERTO===k ? `<div class="frases">${
+        (EN?a[5]:a[4]).map(f=>`<p>“${esc(f)}”</p>`).join("")}</div>` : ""}`;
+  }).join("");
+  $$("#pnAsp .asp").forEach(el=>{
+    const vira = ()=>{ ABERTO = ABERTO === +el.dataset.k ? null : +el.dataset.k; desenharAspectos(); };
+    el.onclick = vira;
+    el.onkeydown = e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); vira(); } };
+  });
+}
+$("#bPad").onclick  = e=>{ painel("padaria"); e.currentTarget.blur(); };
+$("#bRede").onclick = e=>{ painel("rede"); e.currentTarget.blur(); };
+
+/* ============================================================= calculadora */
+// Premissas: 400 caracteres por avaliação; 1 busca na fonte traz até 60 avaliações.
+const PRECO = {
+  trad: 15/1e6,        // US$ 15 por milhão de caracteres
+  anal: 0.0001,        // US$ 0,0001 por unidade de 100 caracteres
+  busca: 25/1000,      // plano Starter: US$ 25 por 1.000 buscas
+  fixo: 1.69,          // chave + segredo + catálogo
+};
+const GRATIS = { trad:2e6, anal:5e4, busca:250 };
+const ESCALAS = [60, 600, 6000, 60000];
+const din = v => v===0 ? "US$ 0" : v<0.01 ? T("< US$ 0,01","< US$ 0.01")
+  : "US$ " + v.toLocaleString(EN?"en-US":"pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2});
+
+const rng = $("#cRange"), cheio = $("#cCheio"), bola = $("#cBola");
+function custo(){
+  const idx = +rng.value, A = ESCALAS[idx], d = 30, mes = A*d;
+  const pc = idx/3*100;
+  cheio.style.width = pc+"%"; bola.style.left = pc+"%";
+  $$("#cEscalas span").forEach((s,k)=>s.classList.toggle("on", k===idx));
+
+  const chars = mes*400, unid = mes*4, buscas = Math.ceil(mes/60);
+  const cTrad  = Math.max(0, chars  - GRATIS.trad ) * PRECO.trad;
+  const cAnal  = Math.max(0, unid   - GRATIS.anal ) * PRECO.anal;
+  const cBusca = Math.max(0, buscas - GRATIS.busca) * PRECO.busca;
+  const cResto = mes * 0.00002 + 0.15;
+  const total  = PRECO.fixo + cTrad + cAnal + cBusca + cResto;
+  const loc = EN?"en-US":"pt-BR";
+
+  $("#cVol").textContent = A.toLocaleString(loc);
+  $("#cTabela").innerHTML =
+    `<tr><th>${T("Linha","Line")}</th><th>${T("O que é cobrado","What is billed")}</th><th>${T("Por mês","Per month")}</th></tr>`
+  + [[T("Mensalidades fixas","Fixed monthly"), T("chave, segredo e catálogo","key, secret and catalogue"), PRECO.fixo],
+     [T("Tradução","Translation"), chars.toLocaleString(loc)+T(" caracteres"," characters"), cTrad],
+     [T("Análise de assunto","Subject analysis"), unid.toLocaleString(loc)+T(" unidades"," units"), cAnal],
+     [T("Coleta","Collection"), buscas.toLocaleString(loc)+T(" buscas na fonte"," source searches"), cBusca],
+     [T("Execução e armazenamento","Compute and storage"), T("funções, banco e arquivo","functions, database and archive"), cResto]]
+    .map(([a,b,v])=>`<tr><td>${esc(a)}</td><td class="pq">${esc(b)}</td><td>${din(v)}</td></tr>`).join("")
+  + `<tr class="tot"><td colspan="2">${T("Total por mês","Total per month")}</td><td>${din(total)}</td></tr>`;
+
+  const maior = Math.max(cTrad, cAnal, cBusca);
+  $("#cNota").innerHTML = idx===0
+    ? T("<b>Esta é a escala real do projeto.</b> Quase tudo é mensalidade fixa, e a IA sai de graça porque cabe na cota gratuita do primeiro ano.",
+        "<b>This is the project's real scale.</b> Almost everything is fixed monthly cost, and the AI comes out free because it fits the first-year free tier.")
+    : maior===cTrad
+    ? T("<b>Em escala, quem manda é a tradução.</b> Traduzir todo texto coletado vira sozinho a maior linha da conta. O primeiro corte numa operação real seria filtrar por idioma e traduzir só o que vem de fora.",
+        "<b>At scale, translation dominates.</b> Translating every collected text becomes the single largest line. The first cut in a real operation would be filtering by language and translating only what comes from abroad.")
+    : T("<b>A coleta passou a pesar.</b> A fonte de avaliações cobra por busca, e é o primeiro limite que uma rede de lojas encontra.",
+        "<b>Collection now weighs in.</b> The review source charges per search, and it is the first limit a chain of stores hits.");
+}
+rng.addEventListener("input", custo);
+
+/* ================================================================ início */
+montarFaz(); montarPecas(); montarDecisoes(); jaMontou = true;
+painel("padaria"); custo();
+porAro(); revelar();
+const inicial = location.hash.slice(1);
+if (ABAS.some(a=>a[0]===inicial)) irPara(inicial, false);
+</script>
+</body>
+</html>
